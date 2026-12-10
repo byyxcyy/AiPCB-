@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import netlist, spice
-from .topologies import rc_lpf
+from .topologies import rc_lpf, sallen_key_lpf
 
 # 判据阈值集中在这里，报告与测试引用同一份常量
 LIMITS = {
@@ -51,6 +51,9 @@ LIMITS = {
 # 通带比较的下限：|H| ≥ 0.01（−40 dB）。再往下的相对误差没有工程意义，
 # 但 dB 误差仍全程比较。
 PASSBAND_MIN_MAG = 0.01
+
+# 拓扑名 → 解析模型模块名（报告里写"解析通路 = topologies/<module>.py"）
+_SRC_MODULE = {"rc_lpf": "rc_lpf", "sallen_key": "sallen_key_lpf"}
 
 
 # --------------------------------------------------------------------------
@@ -164,10 +167,15 @@ def _criteria_row(name: str, value, limit, pass_: bool, note: str = "") -> dict:
 # --------------------------------------------------------------------------
 
 def compare_ac(f: list[float], h_spice: list[complex], R: float, C: float,
-               rs: float, rl: float, esl: float = 0.0) -> dict:
+               rs: float, rl: float, esl: float = 0.0,
+               h_analytic: list[complex] | None = None) -> dict:
+    """AC 比较；``h_analytic`` 给定时用它做解析侧（二阶拓扑没有 R/C 单参数形式）。"""
     if len(f) != len(h_spice):
         raise spice.SpiceError(f"AC 点数不一致：f={len(f)} v(out)={len(h_spice)}")
-    h_an = analytic_ac(f, R, C, rs, rl, esl)
+    h_an = (analytic_ac(f, R, C, rs, rl, esl) if h_analytic is None
+            else h_analytic)
+    if len(h_an) != len(f):
+        raise spice.SpiceError(f"解析曲线点数 {len(h_an)} 与扫频 {len(f)} 不一致")
     mag_a = [abs(v) for v in h_an]
     mag_s = [abs(v) for v in h_spice]
     db_a = [_db(m) for m in mag_a]
@@ -217,8 +225,16 @@ def compare_ac(f: list[float], h_spice: list[complex], R: float, C: float,
 
 def compare_tran(t: list[float], v_spice: list[float], i_spice: list[float] | None,
                  R: float, C: float, rs: float, rl: float,
-                 esl: float = 0.0, vin_step: float = 1.0) -> dict:
-    model = step_model(R, C, rs, rl, esl)
+                 esl: float = 0.0, vin_step: float = 1.0,
+                 model: StepModel | None = None,
+                 inrush_analytic: float | None = None) -> dict:
+    """瞬态比较。
+
+    ``model`` 给定时用它做解析侧（二阶 SK 直接给 K/ωn/ζ，不再从 R/C 反推）；
+    ``inrush_analytic`` 同理：SK 的初始浪涌是 Vin/(Rs+R1)，不是 Vin/(Rs+R)。
+    """
+    if model is None:
+        model = step_model(R, C, rs, rl, esl)
     K = model.K
     # 阶跃源有 1 ns 上升沿；前 20 ns（或 tstop 的 1%）不参与波形比较
     t_floor = min(20e-9, 0.01 * t[-1]) if t else 0.0
@@ -240,9 +256,12 @@ def compare_tran(t: list[float], v_spice: list[float], i_spice: list[float] | No
     peak_v = max(v_spice)
 
     inrush_a = inrush_s = inrush_delta = None
-    if esl <= 0 and i_spice:
+    if inrush_analytic is not None:
+        inrush_a = inrush_analytic
+    if i_spice and (esl <= 0 or inrush_analytic is not None):
         inrush_s = max(abs(min(i_spice)), abs(max(i_spice)))
-        inrush_a = vin_step / (rs + R)
+        if inrush_a is None:
+            inrush_a = vin_step / (rs + R)
         inrush_delta = _pct_delta(inrush_a, inrush_s)
 
     ringing_hz = None
@@ -296,11 +315,15 @@ def _read_plot(workdir: Path, name: str) -> spice.RawPlot:
 def _timing(R: float, C: float, rs: float, rl: float, esl: float,
             fc_target: float) -> tuple[float, float]:
     """选择瞬态 tstop/tstep：覆盖最慢时间常数，并在有 ESL 时分辨振铃。"""
-    if esl <= 0:
+    return _timing_for(step_model(R, C, rs, rl, esl))
+
+
+def _timing_for(m: StepModel) -> tuple[float, float]:
+    """按阶跃模型选 ttstop/tstep（一阶看 τ，二阶看 ζ 与 ωn）。"""
+    if m.tau > 0:
         # 一阶：fc = 1/(2π·τ) 是精确关系，12τ 足够到 99.999%
-        tstop = 12.0 / (2 * math.pi * max(fc_target, 1e-9))
+        tstop = 12.0 * m.tau
         return tstop, tstop / 2000.0
-    m = step_model(R, C, rs, rl, esl)
     if m.zeta < 1:
         t_settle = 10.0 / (m.zeta * m.wn)
         f_ring = m.wn * math.sqrt(1 - m.zeta ** 2) / (2 * math.pi)
@@ -476,6 +499,68 @@ def run_canvas(deck: netlist.Deck, *, topology: str,
                      esl=esl, tol_pct=tol_pct, workdir=Path(workdir))
 
 
+def run_sallen_key(R1: float, R2: float, C1: float, C2: float,
+                   rs: float, rl: float, *,
+                   fmin: float, fmax: float, ppd: int = 10,
+                   do_tran: bool = True, workdir: Path,
+                   tol_pct: float | None = None) -> dict:
+    """二阶 Sallen-Key（单位增益）对拍：AC + OP + 阶跃瞬态。
+
+    解析侧用 ``sallen_key_lpf.transfer``（含 Rs）与二阶阶跃闭式解；
+    SPICE 侧用理想 VCVS 跟随器（增益 1e6）。两边都不是"同一段代码跑两遍"。
+    """
+    engine = _engine()
+    f0 = sallen_key_lpf.f0_of(R1, R2, C1, C2, rs)
+    q = sallen_key_lpf.q_of(R1, R2, C1, C2, rs)
+    model = StepModel(K=1.0, wn=2 * math.pi * f0, zeta=1.0 / (2 * q))
+    tstop = tstep = None
+    if do_tran:
+        tstop, tstep = _timing_for(model)
+    deck = netlist.sallen_key_deck(
+        R1, R2, C1, C2, rs, rl, fmin=fmin, fmax=fmax, ppd=ppd,
+        tstop=tstop, tstep=tstep,
+        tran_raw="tran.raw" if do_tran else None)
+    problems = deck.check()
+    if problems:
+        raise spice.SpiceError("网表读回与模型不一致：" + "；".join(problems))
+
+    run = spice.run_deck(deck.text, Path(workdir), name="sallen_key.cir")
+    ac_plot = _read_plot(Path(workdir), deck.raws["ac"])
+    op_plot = _read_plot(Path(workdir), deck.raws["op"])
+
+    f = ac_plot.real(ac_plot.scale_name)
+    h_spice = ac_plot.get("v(out)")
+    if not ac_plot.is_complex:
+        raise spice.SpiceError("AC rawfile 不是复数格式（缺少 Flags: complex）")
+    h_an = [sallen_key_lpf.transfer(x, R1, R2, C1, C2, rs) for x in f]
+    ac = compare_ac(f, h_spice, R1, C1, rs, rl, h_analytic=h_an)
+
+    v_in = float(op_plot.get("v(in)")[0])
+    v_out = float(op_plot.get("v(out)")[0])
+    dc_spice = v_out / v_in if v_in else float("nan")
+    dc_an = sallen_key_lpf.dc_gain_of(rl)
+    dc_delta = _pct_delta(dc_an, dc_spice)
+
+    tran = None
+    if do_tran:
+        tp = _read_plot(Path(workdir), deck.raws["tran"])
+        tran = compare_tran(tp.real(tp.scale_name),
+                            [float(x) for x in tp.get("v(out)")],
+                            [float(x) for x in tp.get("i(Vin)")],
+                            R1, C1, rs, rl, model=model,
+                            inrush_analytic=1.0 / (rs + R1))
+
+    payload = _assemble("sallen_key", engine, deck, run, ac, tran,
+                        {"dc_gain_analytic": dc_an, "dc_gain_spice": dc_spice,
+                         "dc_delta_pct": dc_delta,
+                         "f0_hz": f0, "q": q, "zeta": model.zeta},
+                        esl=0.0, tol_pct=tol_pct, workdir=Path(workdir))
+    payload["notes"].insert(0, (
+        f"解析侧：f0={f0:.6g} Hz、Q={q:.4g}（含 Rs={rs:g}Ω）；"
+        "SPICE 侧：理想 VCVS 跟随器（增益 1e6，无 GBW/失调/摆幅）"))
+    return payload
+
+
 def _assemble(topo: str, engine: dict, deck: netlist.Deck, run: spice.RunResult,
               ac: dict, tran: dict | None, dc: dict, *, esl: float,
               tol_pct: float | None, workdir: Path) -> dict:
@@ -491,7 +576,8 @@ def _assemble(topo: str, engine: dict, deck: netlist.Deck, run: spice.RunResult,
                       ac["phase_err_max_deg"] <= LIMITS["ac_phase_deg"]),
     ]
     notes = [
-        "解析通路 = topologies/rc_lpf.py 的传递函数；SPICE 通路 = 同一组元件值的 ngspice 网表",
+        f"解析通路 = topologies/{_SRC_MODULE.get(topo, topo)}.py 的传递函数；"
+        "SPICE 通路 = 同一组元件值的 ngspice 网表",
         "网表在建图后已读回核对元件值（不一致会直接报错，不会继续比较）",
     ]
     if deck.origin == "canvas":

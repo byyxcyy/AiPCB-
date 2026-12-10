@@ -16,7 +16,7 @@
 |---|---|
 | `easyeda sch read` | 一次拿 components + nets + check（官方制造网表，权威）；`context.documentUuid` 用于防串页 |
 | `easyeda sch check --json` | 结构化 findings；`summary` 里的电气/版式计数可直接进判据 |
-| `easyeda sch pages` / `sch list --all-pages` | 页 uuid 解析；跨页已用位号（落图前避让） |
+| `easyeda sch pages` / `sch list --page` | 页 uuid 解析；跨页已用位号（逐页读，见 v0.11 坑） |
 | `easyeda sch place` | 按 device uuid 放器件；`--designator` 原子定位号 |
 | `easyeda sch connect` / `disconnect` | 引脚 → 桩线 + netflag/netport；带 `geometryGuard` |
 | `easyeda lib by-lcsc` | LCSC → (libraryUuid, deviceUuid, 库里的值写法) |
@@ -97,7 +97,7 @@
   出现 `sch_*`/`pcb_*` 等写接口即失败；zip 固定时间戳与顺序，同源码 → 同 sha256（ADR-022）。
 
 实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）；
-`.eext` 为 20818 字节，sha256 `c83ab696…`（v0.9.0，见实施记录）。
+`.eext` 为 20819 字节，sha256 `91db2502…`（v0.11.0，见实施记录）。
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 
@@ -108,6 +108,7 @@
 | 未开「允许外部交互」 | 设置里打开，否则 WS 连不上 |
 | 手摆件后想用 `autolayout --apply` | 页面一旦有 wire/flag 就拒绝；改用 `zone-arrange`/`layout-edit` |
 | 标签重叠 | `layout-lint` 看不见；要 `clusters --strict` + `destagger` |
+| `sch list --all-pages` 漏未打开页 | 位号避让把 R1/C1/U1 当空闲，平台保存时改名 → playbook verify 报 floating | 逐页 `sch list --page` 取并集；落图后仍以对账为准 |
 | 平台仿真 API 是 @beta | 先走自己的 `sch netlist --type spice` |
 
 ## 7. 落图（v0.4 已实现）
@@ -122,7 +123,7 @@
 
 | 环节 | 谁做 | 产物 |
 |---|---|---|
-| 设计网表 | `eda-design layout`（rc_lpf / divider） | `out/layout/<名>/plan.json`（器件/网络/板外边界/位号避让） |
+| 设计网表 | `eda-design layout`（rc_lpf / divider / sallen_key） | `out/layout/<名>/plan.json`（求解结果/器件/网络/板外边界/位号避让） |
 | playbook | 同上（纯函数） | `playbook.json`（guard → place → connect → save → verify） |
 | 执行 | `easyeda sch apply` | checkpoint + 每步 geometryGuard |
 | 对账 | `eda-design reconcile --plan` | 8 条判据 + 差异列表 + 报告节 |
@@ -135,6 +136,12 @@ bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
 # 分压：两颗电阻都要绑定真实料，值原样使用
 bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
     --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
+
+# Sallen-Key：5 器件 / 6 网络（四颗无源件 + 运放芯片库条目）
+bin/eda-design layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+    --vout-pk 1 --r1-part C23008 --r2-part C23008 \
+    --c1-part C84723 --c2-part C1613 --opamp-part C398358 \
+    --page <空页> --apply --report sk_s5
 
 # 写画布 + 立刻回读对账（写后必须回读）
 bin/eda-design layout ... --page RC_LPF_S3 --apply --report s3_rc

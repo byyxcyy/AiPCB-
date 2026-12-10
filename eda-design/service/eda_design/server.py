@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__, panel, simulate, spice, ws, xcheck
-from .topologies import get as get_topology
+from .topologies import REGISTRY, get as get_topology
 from .units import parse
 
 VERSION = __version__
@@ -95,6 +95,17 @@ def _solve(payload: dict) -> dict:
             r_total=_num(payload["r_total"]) if payload.get("r_total") else None,
             i_ma=_num(payload["i_ma"]) if payload.get("i_ma") else None,
             rl=_ohm(payload.get("rl")),
+        )
+        return res.to_dict()
+    if topo == "sallen_key":
+        res = mod.solve(
+            fc=_num(payload["fc"]),
+            q=_num(payload["q"]),
+            rs=_num(payload.get("rs"), 0.0),
+            rl=_ohm(payload.get("rl")),
+            vout_pk=_num(payload["vout_pk"]) if payload.get("vout_pk") else None,
+            c_series=payload.get("c_series", "E12"),
+            r_series=payload.get("r_series", "E96"),
         )
         return res.to_dict()
     raise KeyError(topo)
@@ -217,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/health":
             # 只读元数据，允许任意源：扩展入口要用它做版本门禁
             self._send(200, {"ok": True, "service": "eda-design", "version": VERSION,
-                             "topologies": ["rc_lpf", "divider"],
+                             "topologies": sorted(REGISTRY),
                              "panel": "/panel/", "ws": "/ws"}, cors="*")
             return
         if url.path == "/ws":
@@ -260,16 +271,27 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/simulate":
                 res = _solve(payload)
-                if payload["topo"] != "rc_lpf":
-                    self._send(400, {"ok": False, "error": "simulate 目前只支持 rc_lpf"})
+                rl_sim = (float("inf") if res["rl_ohm"] is None
+                          else res["rl_ohm"])
+                if payload["topo"] == "rc_lpf":
+                    sweep = simulate.ac_sweep(
+                        res["R"], res["C"], res["rs_ohm"], rl_sim,
+                        fmin=float(payload.get("fmin", 10)),
+                        fmax=float(payload.get("fmax", 1e6)),
+                        points=int(payload.get("points", 61)),
+                    )
+                elif payload["topo"] == "sallen_key":
+                    sweep = simulate.ac_sweep_sk(
+                        res["R1"], res["R2"], res["C1"], res["C2"],
+                        res["rs_ohm"], rl_sim,
+                        fmin=float(payload.get("fmin", 10)),
+                        fmax=float(payload.get("fmax", 1e6)),
+                        points=int(payload.get("points", 61)),
+                    )
+                else:
+                    self._send(400, {"ok": False,
+                                     "error": "HTTP /simulate 支持 rc_lpf / sallen_key"})
                     return
-                sweep = simulate.ac_sweep(
-                    res["R"], res["C"], res["rs_ohm"],
-                    float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
-                    fmin=float(payload.get("fmin", 10)),
-                    fmax=float(payload.get("fmax", 1e6)),
-                    points=int(payload.get("points", 61)),
-                )
                 self._send(200, {"ok": True, "result": res, "sweep": sweep.to_dict()})
                 return
             if url.path == "/xcheck":
@@ -338,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
                                   ensure_ascii=False)
             if kind == "hello":
                 return json.dumps({"type": "hello", "version": VERSION,
-                                   "topologies": ["rc_lpf", "divider"]},
+                                   "topologies": sorted(REGISTRY)},
                                   ensure_ascii=False)
             return json.dumps({"type": "error", "id": mid,
                                "error": f"unknown type: {kind!r}"},

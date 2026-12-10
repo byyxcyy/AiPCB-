@@ -33,7 +33,7 @@ STUB_OFFSET = 60.0
 # 每个拓扑的放置表：role → (x, y, rotation)。
 # 用固定坐标而不是自动排布，是因为这一步要"可复现、可对账"，
 # 不是要"排得好看"；版式优化交给 easyeda 的 layout-lint/destagger。
-LAYOUT: dict[str, dict[str, tuple[float, float, float]]] = {
+LAYOUT: dict[str, dict[str, tuple]] = {
     # R 水平放在 OUT 左侧，C 转 270° 竖在 R 下方：
     # 两颗料的引脚朝向不同，桩线才不会互相压到（marker-overlap）。
     "rc_lpf": {
@@ -44,6 +44,17 @@ LAYOUT: dict[str, dict[str, tuple[float, float, float]]] = {
     "divider": {
         "R1": (200.0, 300.0, 0.0),
         "R2": (200.0, 430.0, 270.0),
+    },
+    # SK：R1/R2 横排，C1/C2 竖排在下方，运放放右侧、其 +IN 朝左对着 N2。
+    # 坐标仍是"可复现"，不是"好看"；标记重叠用 sch check / destagger 另修。
+    "sallen_key": {
+        "R1": (200.0, 300.0, 0.0),
+        "R2": (360.0, 300.0, 0.0),
+        "C1": (280.0, 430.0, 270.0),
+        "C2": (440.0, 430.0, 270.0),
+        # TLV9061 的符号：OUT/V-/IN+ 在左，IN-/V+ 在右。不镜像时 IN+ 朝左，
+        # 正好对着 R6/C5 的 N2；OUT 也在左，就近回接 C4。
+        "U": (600.0, 330.0, 0.0),
     },
 }
 
@@ -57,12 +68,13 @@ def layout_xy(index: int, *, origin: tuple[float, float] = GRID_ORIGIN,
 
 def position(topology: str, role: str, index: int, *,
              origin: tuple[float, float] = GRID_ORIGIN,
-             dx: float = GRID_DX) -> tuple[float, float, float]:
+             dx: float = GRID_DX) -> tuple[float, float, float, bool]:
     table = LAYOUT.get(topology) or {}
     if role in table:
-        return table[role]
+        v = table[role]
+        return (v[0], v[1], v[2], bool(v[3]) if len(v) > 3 else False)
     x, y = layout_xy(index, origin=origin, dx=dx)
-    return (x, y, 0.0)
+    return (x, y, 0.0, False)
 
 
 def build(design: Design, page_uuid: str, *, name: str | None = None,
@@ -79,7 +91,8 @@ def build(design: Design, page_uuid: str, *, name: str | None = None,
     }]
 
     for i, p in enumerate(parts):
-        x, y, rot = position(design.topology, p.role, i, origin=origin, dx=dx)
+        x, y, rot, mirror = position(design.topology, p.role, i,
+                                     origin=origin, dx=dx)
         flags = {
             "lib": p.lib_uuid,
             "uuid": p.device_uuid,
@@ -89,6 +102,8 @@ def build(design: Design, page_uuid: str, *, name: str | None = None,
         }
         if rot:
             flags["rotation"] = rot
+        if mirror:
+            flags["mirror"] = True
         steps.append({"id": f"place-{p.ref}", "run": "sch place", "flags": flags})
 
     for net in design.nets:

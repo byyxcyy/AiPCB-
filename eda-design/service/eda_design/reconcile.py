@@ -91,6 +91,7 @@ def canvas_parts(read_result: dict, values: dict[str, dict] | None = None) -> di
         out[ref] = {
             "lcsc": c.get("supplierId") or meta.get("lcsc"),
             "value": meta.get("value"),
+            "mpn": meta.get("mpn") or c.get("manufacturerId"),
             "pins": {str(p.get("number")): p.get("net")
                      for p in (c.get("pins") or [])},
         }
@@ -140,6 +141,14 @@ def compare(design: Design, read_result: dict,
     for p in design.parts:
         got = parts.get(p.ref)
         if not got:
+            continue
+        if p.kind == "opamp":
+            # 运放的 Value 属性是 `={Manufacturer Part}`（有些库干脆为空），
+            # 数值比对没有意义；型号才是身份，按 MPN 比。
+            got_v = got.get("mpn") or got.get("value")
+            want_v = p.mpn or p.display
+            if (got_v or "") != (want_v or ""):
+                value_bad.append(f"{p.ref}: 画布 MPN {got_v!r} / 设计 {want_v!r}")
             continue
         if _norm_value(got.get("value")) != _norm_value(p.display):
             value_bad.append(f"{p.ref}: 画布 {got.get('value')!r} / 设计 {p.display!r}")
@@ -231,7 +240,8 @@ def compare(design: Design, read_result: dict,
         "advisories": advisories,
         "verdict": "match" if all(c["pass"] for c in criteria) else "mismatch",
         "canvas": {
-            "parts": {ref: {"lcsc": v.get("lcsc"), "value": v.get("value")}
+            "parts": {ref: {"lcsc": v.get("lcsc"), "value": v.get("value"),
+                            "mpn": v.get("mpn")}
                       for ref, v in sorted(parts.items())},
             "nets": {k: sorted(v) for k, v in sorted(nets.items())},
             "floatingPins": floating,

@@ -53,7 +53,7 @@ class TestValidation(unittest.TestCase):
         table = ParamTable()
         st = table.stats()
         self.assertEqual(st["schema_version"], 3)
-        self.assertEqual(st["count"], 21)
+        self.assertEqual(st["count"], 24)
         self.assertGreaterEqual(st["known_pct"], 0.80)
         self.assertEqual(st["applicable_known_pct"], 1.0)
 
@@ -162,7 +162,7 @@ class TestBiasCurve(unittest.TestCase):
     def test_every_collected_curve_is_traceable(self):
         table = ParamTable()
         with_curve = [r for r in table.records.values() if r.has_dc_bias]
-        self.assertEqual(len(with_curve), 8, "8 只三星电容应有曲线")
+        self.assertEqual(len(with_curve), 10, "10 只三星电容应有曲线")
         for rec in with_curve:
             meta = rec.dc_bias_meta
             self.assertTrue(meta.get("source_url"), rec.lcsc)
@@ -260,8 +260,8 @@ class TestAudit(unittest.TestCase):
 
     def test_bias_coverage_in_stats(self):
         st = ParamTable().stats()
-        self.assertEqual(st["capacitors"], 9)
-        self.assertEqual(st["with_dc_bias"], 8)
+        self.assertEqual(st["capacitors"], 11)
+        self.assertEqual(st["with_dc_bias"], 10)
 
     def test_missing_source_is_hard(self):
         path = _write_table([_base(source=None)])

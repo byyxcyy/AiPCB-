@@ -131,11 +131,21 @@ def resolve_page(page: str) -> str:
 
 
 def used_designators() -> set[str]:
-    """项目里已占用的位号（跨页）。用于落图前避让，避免位号被平台改名。"""
-    payload = _envelope(["sch", "list", "--all-pages"], timeout=60)
-    comps = (payload.get("result") or {}).get("components") or []
-    return {c["designator"] for c in comps
-            if c.get("componentType") == "part" and c.get("designator")}
+    """项目里已占用的位号（跨页）。用于落图前避让，避免位号被平台改名。
+
+    不能只用 ``sch list --all-pages``：目标宿主上未打开的页只返回浅数据
+    （实测 P1/POWER_LED 的器件被漏掉，于是 R1/C1/U1 被当成"空闲"，
+    平台在保存时把它们改成 R5/C4/U2）。这里逐页 ``--page`` 读，宁可慢几秒。
+    """
+    payload = _envelope(["sch", "pages"], timeout=60)
+    pages = (payload.get("result") or {}).get("pages") or []
+    used: set[str] = set()
+    for page in pages:
+        data = _envelope(["sch", "list", "--page", page["uuid"]], timeout=90)
+        for c in (data.get("result") or {}).get("components") or []:
+            if c.get("componentType") == "part" and c.get("designator"):
+                used.add(c["designator"])
+    return used
 
 
 def resolve_devices(lcsc: list[str]) -> dict[str, dict]:

@@ -9,6 +9,7 @@ component 值一律用求解器产出的数值（不取整、不重算），
 
 - ``rc_lpf``：AC 扫频 + 直流工作点 + 阶跃瞬态，三段写在同一个 deck 里，
   一次 ngspice 进程跑完，rawfile 分开写；
+- ``sallen_key``：同上，运放用理想 VCVS（1e6）实现单位增益跟随器；
 - ``divider``：只有直流工作点（分压是 DC 问题，AC 对此拓扑没有信息量）。
 
 可选 ``esl``（串联寄生电感）用于观察上电振铃/过冲：它是对真实走线/ESL 的
@@ -150,6 +151,81 @@ def divider_deck(vin: float, R1: float, R2: float, rl: float, *,
     if not rl_inf:
         values["Rl"] = rl
     return Deck("\n".join(lines) + "\n", "divider", values, {"op": op_raw})
+
+
+def sallen_key_deck(R1: float, R2: float, C1: float, C2: float,
+                    rs: float, rl: float, *,
+                    fmin: float, fmax: float, ppd: int = 10,
+                    tstop: float | None = None, tstep: float | None = None,
+                    ac_raw: str = "ac.raw", op_raw: str = "op.raw",
+                    tran_raw: str | None = "tran.raw") -> Deck:
+    """二阶 Sallen-Key 低通（单位增益）：AC + OP + 阶跃瞬态。
+
+    拓扑（与 ``topologies/sallen_key_lpf.py`` 的解析模型逐项对应）::
+
+        Vin(in,0) --[Rs]--[R1]--n2--[R2]--np--(+)E1(-)--out
+                                |                    |
+                              [C1]------------------+
+                                |
+        np --[C2]-- 0                       E1: out = 1e6*(np-out)
+
+    运放用 ``E1``（VCVS，增益 1e6）实现单位增益跟随器：这是**理想运放模型**，
+    没有 GBW/压摆率/失调——那些只以 requirements 形式交给选运放阶段。
+    Rl 从 out 到地：只影响运放输出电流，不改变理想模型的传递函数。
+    """
+    if fmin <= 0 or fmax <= fmin:
+        raise ValueError("要求 0 < fmin < fmax")
+    if ppd < 1:
+        raise ValueError("每十倍频点数必须 ≥1")
+    f0 = 1.0 / (2 * math.pi * math.sqrt(R1 * R2 * C1 * C2))
+    q = math.sqrt(R1 * R2 * C1 * C2) / (C2 * (rs + R1 + R2))
+    zeta = 1.0 / (2 * q)
+    if tstop is None:
+        # 二阶：按最慢时间常数（高 Q 时是 10/(ζωn)）取，一阶的 12/ωn 只是下限
+        tstop = max(12.0, 10.0 / zeta) / (2 * math.pi * f0)
+    if tstep is None:
+        tstep = tstop / 2000.0
+
+    rl_inf = math.isinf(rl)
+    lines = [
+        f"* eda-design | sallen_key | R1={spice_num(R1)} R2={spice_num(R2)}"
+        f" C1={spice_num(C1)} C2={spice_num(C2)} Rs={spice_num(rs)}"
+        f" Rl={'inf' if rl_inf else spice_num(rl)}",
+        "* 由求解结果生成；运放是理想 VCVS（增益 1e6），不含 GBW/失调/摆幅",
+        "Vin in 0 DC 1 AC 1 PULSE(0 1 0 1n 1n 1 2)",
+        f"Rs in n1 {spice_num(rs)}",
+        f"R1 n1 n2 {spice_num(R1)}",
+        f"R2 n2 np {spice_num(R2)}",
+        f"C1 n2 out {spice_num(C1)}",
+        f"C2 np 0 {spice_num(C2)}",
+        "E1 out 0 np out 1e6",
+    ]
+    if not rl_inf:
+        lines.append(f"Rl out 0 {spice_num(rl)}")
+
+    lines += [
+        ".control",
+        "set filetype=ascii",
+        f"ac dec {int(ppd)} {spice_num(fmin)} {spice_num(fmax)}",
+        f"write {ac_raw} v(out)",
+        "op",
+        f"write {op_raw} all",
+    ]
+    raws = {"ac": ac_raw, "op": op_raw}
+    if tran_raw:
+        lines += [
+            f"tran {spice_num(tstep)} {spice_num(tstop)}",
+            f"write {tran_raw} v(out) v(in) v(np) i(Vin)",
+        ]
+        raws["tran"] = tran_raw
+    lines += ["quit", ".endc", ".end"]
+
+    values = {"Rs": rs, "R1": R1, "R2": R2, "C1": C1, "C2": C2}
+    if not rl_inf:
+        values["Rl"] = rl
+    deck = Deck("\n".join(lines) + "\n", "sallen_key", values, raws)
+    deck.meta = {"opamp_gain": 1e6, "zeta": zeta, "f0": f0}
+    return deck
 
 
 _ELEMENT = re.compile(r"^\s*([RCLV]\w*)\s+(\S+)\s+(\S+)\s+(\S+)", re.IGNORECASE)

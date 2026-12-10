@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from dataclasses import dataclass, field
 
-from .topologies import rc_lpf
+from .topologies import rc_lpf, sallen_key_lpf
 
 
 @dataclass
@@ -43,33 +44,67 @@ def _logspace(lo: float, hi: float, n: int) -> list[float]:
 def ac_sweep(R: float, C: float, rs: float, rl: float,
              fmin: float = 10.0, fmax: float = 1e6, points: int = 61,
              tol_r: float = 0.01, tol_c: float = 0.10) -> Sweep:
-    """名义曲线 + 四角容差包络。"""
+    """名义曲线 + 四角容差包络（一阶 RC 的便捷入口）。"""
+    return ac_sweep_params(
+        lambda f, p: rc_lpf.transfer(f, p["R"], p["C"], rs, rl),
+        {"R": R, "C": C}, {"R": tol_r, "C": tol_c},
+        fmin=fmin, fmax=fmax, points=points,
+        fc_nominal=rc_lpf.fc_of(R, C, rs, rl), rs=rs, rl=rl)
+
+
+def ac_sweep_sk(R1: float, R2: float, C1: float, C2: float, rs: float, rl: float,
+                fmin: float = 10.0, fmax: float = 1e6, points: int = 61,
+                tol_r: float = 0.01, tol_c: float = 0.10,
+                tol: dict[str, float] | None = None) -> Sweep:
+    """Sallen-Key 的 AC 包络：16 角（R1/R2/C1/C2 各取 ±容差）。
+
+    ``tol`` 可逐颗给（绑定真实料后四颗容差可能不同）；不给时沿用
+    ``tol_r``/``tol_c`` 的旧口径（R1=R2、C1=C2）。
+    """
+    t = dict(tol) if tol else {"R1": tol_r, "R2": tol_r,
+                              "C1": tol_c, "C2": tol_c}
+    return ac_sweep_params(
+        lambda f, p: sallen_key_lpf.transfer(
+            f, p["R1"], p["R2"], p["C1"], p["C2"], rs),
+        {"R1": R1, "R2": R2, "C1": C1, "C2": C2},
+        t,
+        fmin=fmin, fmax=fmax, points=points,
+        fc_nominal=sallen_key_lpf.fc3_of(R1, R2, C1, C2, rs), rs=rs, rl=rl)
+
+
+def ac_sweep_params(h_fn, base: dict[str, float], tol: dict[str, float], *,
+                    fmin: float, fmax: float, points: int,
+                    fc_nominal: float, rs: float, rl: float) -> Sweep:
+    """通用 AC 包络：``h_fn(f, params)`` 给复频响应，每个参数取 ±tol 组成角点。
+
+    角点数是 2^n（RC=4、SK=16）：线性网络在参数区间上的极值出现在角点，
+    所以这是包络而不是"抽样看起来差不多"。
+    """
     f = _logspace(fmin, fmax, points)
-    h = [rc_lpf.transfer(x, R, C, rs, rl) for x in f]
+    h = [h_fn(x, base) for x in f]
     mag = [20 * math.log10(abs(v)) if abs(v) > 0 else -400 for v in h]
     phase = [math.degrees(math.atan2(v.imag, v.real)) for v in h]
 
-    corners = {
-        "R_min": R * (1 - tol_r), "R_max": R * (1 + tol_r),
-        "C_min": C * (1 - tol_c), "C_max": C * (1 + tol_c),
-    }
-    corners_h = {}
-    for rk in ("R_min", "R_max"):
-        for ck in ("C_min", "C_max"):
-            key = f"{rk}_{ck}"
-            corners_h[key] = [
-                abs(rc_lpf.transfer(x, corners[rk], corners[ck], rs, rl)) for x in f
-            ]
+    names = list(base)
+    # 每个角点 = 每个参数取同一个符号极值；2^n 个角点覆盖参数区间
+    corners: dict = {"tolerance": dict(tol)}
+    corner_params: list[dict] = []
+    for combo in itertools.product((-1, +1), repeat=len(names)):
+        p = {n: base[n] * (1 + s * tol[n]) for n, s in zip(names, combo)}
+        corner_params.append(p)
+        for n, s in zip(names, combo):
+            corners[f"{n}_{'min' if s < 0 else 'max'}"] = p[n]
+    corners_h = [[abs(h_fn(x, p)) for x in f] for p in corner_params]
+
     band_min, band_max = [], []
     for i in range(len(f)):
-        vals = [20 * math.log10(hh[i]) if hh[i] > 0 else -400 for hh in corners_h.values()]
+        vals = [20 * math.log10(hh[i]) if hh[i] > 0 else -400 for hh in corners_h]
         band_min.append(min(vals))
         band_max.append(max(vals))
 
     return Sweep(f=f, mag_db=mag, phase_deg=phase,
                  band_min_db=band_min, band_max_db=band_max,
-                 fc_nominal=rc_lpf.fc_of(R, C, rs, rl),
-                 corners={"tolerance": {"R": tol_r, "C": tol_c}, **corners})
+                 fc_nominal=fc_nominal, corners=corners)
 
 
 def monte_carlo(R: float, C: float, rs: float, rl: float,
@@ -78,7 +113,7 @@ def monte_carlo(R: float, C: float, rs: float, rl: float,
                 dist_r: dict | None = None, dist_c: dict | None = None,
                 shift_r: float = 1.0, shift_c: float = 1.0,
                 extra_r: float = 0.0, extra_c: float = 0.0) -> dict:
-    """按参数表给出的分布抽样（ADR-018）。
+    """一阶 RC 的 Monte Carlo（按参数表分布抽样，ADR-018）。
 
     - ``dist_*``：``{"kind": "uniform"}`` 或 ``{"kind": "normal", "sigmas_at_limit": 3,
       "truncate": true}``；None 表示参数表没给分布，退回均匀（并写进结果）。
@@ -89,41 +124,119 @@ def monte_carlo(R: float, C: float, rs: float, rl: float,
     不把"没建模的不确定性"混进随机量：偏压是查表得到的确定乘子，
     温度耦合没有模型时直接拒绝（见 ``cli``），不在这里偷偷加方差。
     """
-    if n <= 0:
-        raise ValueError("Monte Carlo 样本数必须 > 0")
-    rng = random.Random(seed)
-    model_r = _relative_model(tol_r, dist_r)
-    model_c = _relative_model(tol_c, dist_c)
-    fcs = []
-    for _ in range(n):
-        rr = R * shift_r * (1 + _sample_rel(rng, model_r) + _sample_rel(rng, model_r, extra_r))
-        cc = C * shift_c * (1 + _sample_rel(rng, model_c) + _sample_rel(rng, model_c, extra_c))
-        fcs.append(rc_lpf.fc_of(rr, cc, rs, rl))
-    fcs.sort()
-
-    def pct(p: float) -> float:
-        idx = min(len(fcs) - 1, max(0, int(round(p * (len(fcs) - 1)))))
-        return fcs[idx]
-
-    def describe(rec: dict | None, tol: float, extra: float) -> dict:
-        m = _relative_model(tol, rec)
-        return {"kind": m["kind"], "limit_frac": tol,
-                "sigmas_at_limit": m.get("sigmas_at_limit"),
-                "truncate": m.get("truncate"),
-                "extra_limit_frac": extra}
-
+    res = monte_carlo_params(
+        lambda p: {"fc": rc_lpf.fc_of(p["R"], p["C"], rs, rl)},
+        {"R": R, "C": C},
+        {"R": tol_r, "C": tol_c},
+        n=n, seed=seed,
+        dists={"R": dist_r, "C": dist_c},
+        shifts={"R": shift_r, "C": shift_c},
+        extras={"R": extra_r, "C": extra_c})
+    s = res["stats"]["fc"]
     return {
         "n": n, "seed": seed,
         "tolerance": {"R": tol_r, "C": tol_c},
-        "distribution": {"R": describe(dist_r, tol_r, extra_r),
-                         "C": describe(dist_c, tol_c, extra_c)},
+        "distribution": {k: v for k, v in res["distribution"].items()},
         "shifts": {"R": shift_r, "C": shift_c},
-        "fc_p05_hz": pct(0.05), "fc_p50_hz": pct(0.50), "fc_p95_hz": pct(0.95),
-        "spread_pct": 100 * (pct(0.95) - pct(0.05)) / pct(0.50),
+        "fc_p05_hz": s["p05"], "fc_p50_hz": s["p50"], "fc_p95_hz": s["p95"],
+        "spread_pct": s["spread_pct"],
         "model": (f"R = R0 × {shift_r:g} × (1 + tol_R + extra_R)；"
                   f"C = C0 × {shift_c:g} × (1 + tol_C + extra_C)"),
-        "note": _dist_note(model_r, model_c),
+        "note": _dist_note(_relative_model(tol_r, dist_r),
+                           _relative_model(tol_c, dist_c)),
     }
+
+
+def monte_carlo_sk(R1: float, R2: float, C1: float, C2: float,
+                   rs: float, rl: float,
+                   tol_r: float = 0.01, tol_c: float = 0.10,
+                   n: int = 200, seed: int = 20261210,
+                   dist_r: dict | None = None, dist_c: dict | None = None,
+                   tol: dict[str, float] | None = None,
+                   dists: dict[str, dict | None] | None = None) -> dict:
+    """Sallen-Key 的 MC：四个元件各自抽样，同时统计 fc 与 Q 的分布。
+
+    逐颗容差/分布可给 ``tol`` 与 ``dists``（绑定真实料后四颗料的规格不同）；
+    不给时沿用 ``tol_r``/``tol_c`` 与 ``dist_r``/``dist_c``。
+
+    Q 的离散度是本拓扑的重点：E12 容值比已经让 Q 偏一点，容差再让它飘——
+    只报 fc 的分布会把"通带平坦度其实没保证"藏起来。
+    """
+    t = dict(tol) if tol else {"R1": tol_r, "R2": tol_r,
+                              "C1": tol_c, "C2": tol_c}
+    d = (dict(dists) if dists else
+         {"R1": dist_r, "R2": dist_r, "C1": dist_c, "C2": dist_c})
+    res = monte_carlo_params(
+        lambda p: {"fc": sallen_key_lpf.fc3_of(p["R1"], p["R2"], p["C1"], p["C2"], rs),
+                   "q": sallen_key_lpf.q_of(p["R1"], p["R2"], p["C1"], p["C2"], rs)},
+        {"R1": R1, "R2": R2, "C1": C1, "C2": C2},
+        t,
+        n=n, seed=seed,
+        dists=d, shifts={}, extras={})
+    fc, q = res["stats"]["fc"], res["stats"]["q"]
+    return {
+        "n": n, "seed": seed,
+        "tolerance": dict(t),
+        "distribution": res["distribution"],
+        "fc_p05_hz": fc["p05"], "fc_p50_hz": fc["p50"], "fc_p95_hz": fc["p95"],
+        "spread_pct": fc["spread_pct"],
+        "q_p05": q["p05"], "q_p50": q["p50"], "q_p95": q["p95"],
+        "q_spread_pct": q["spread_pct"],
+        "model": ("R1,R2,C1,C2 各自按自己的容差/分布抽样；fc 与 Q 逐样本重算"),
+        "note": "；".join(
+            _dist_one(name, _relative_model(t[name], d.get(name)))
+            for name in ("R1", "R2", "C1", "C2")),
+    }
+
+
+def monte_carlo_params(metric, base: dict[str, float], tol: dict[str, float], *,
+                       n: int, seed: int,
+                       dists: dict[str, dict | None] | None = None,
+                       shifts: dict[str, float] | None = None,
+                       extras: dict[str, float] | None = None) -> dict:
+    """通用 Monte Carlo：每个参数按自身分布抽样，``metric(params)`` 给一组指标。
+
+    返回 ``stats``（每指标的 p05/p50/p95/spread_pct）与 ``distribution``（每个参数
+    实际用的分布及来源），互不混淆。
+    """
+    if n <= 0:
+        raise ValueError("Monte Carlo 样本数必须 > 0")
+    dists = dists or {}
+    shifts = shifts or {}
+    extras = extras or {}
+    rng = random.Random(seed)
+    models = {name: _relative_model(tol[name], dists.get(name)) for name in base}
+    samples: dict[str, list[float]] = {}
+    for _ in range(n):
+        p = {}
+        for name, nominal in base.items():
+            m = models[name]
+            rel = (_sample_rel(rng, m)
+                   + _sample_rel(rng, m, extras.get(name, 0.0)))
+            p[name] = nominal * shifts.get(name, 1.0) * (1 + rel)
+        for key, val in metric(p).items():
+            samples.setdefault(key, []).append(val)
+
+    def pct(vals: list[float], p: float) -> float:
+        vals = sorted(vals)
+        idx = min(len(vals) - 1, max(0, int(round(p * (len(vals) - 1)))))
+        return vals[idx]
+
+    stats = {}
+    for key, vals in samples.items():
+        p05, p50, p95 = pct(vals, 0.05), pct(vals, 0.50), pct(vals, 0.95)
+        stats[key] = {"p05": p05, "p50": p50, "p95": p95,
+                      "spread_pct": 100 * (p95 - p05) / p50}
+
+    def describe(name: str) -> dict:
+        m = models[name]
+        return {"kind": m["kind"], "limit_frac": tol[name],
+                "sigmas_at_limit": m.get("sigmas_at_limit"),
+                "truncate": m.get("truncate"),
+                "extra_limit_frac": extras.get(name, 0.0)}
+
+    return {"n": n, "seed": seed, "stats": stats,
+            "distribution": {name: describe(name) for name in base}}
 
 
 def _relative_model(limit: float, dist: dict | None) -> dict:
@@ -159,13 +272,15 @@ def _sample_rel(rng: random.Random, model: dict, limit: float | None = None) -> 
 
 
 def _dist_note(model_r: dict, model_c: dict) -> str:
-    def one(name: str, m: dict) -> str:
-        if m["kind"] == "uniform":
-            return f"{name} 均匀（只知道限值，上限估计）"
-        return (f"{name} 截断正态（规格限 = {m['sigmas_at_limit']:g}σ）"
-                if m.get("truncate", True) else
-                f"{name} 正态（规格限 = {m['sigmas_at_limit']:g}σ，未截断）")
-    return one("R", model_r) + "；" + one("C", model_c)
+    return _dist_one("R", model_r) + "；" + _dist_one("C", model_c)
+
+
+def _dist_one(name: str, m: dict) -> str:
+    if m["kind"] == "uniform":
+        return f"{name} 均匀（只知道限值，上限估计）"
+    return (f"{name} 截断正态（规格限 = {m['sigmas_at_limit']:g}σ）"
+            if m.get("truncate", True) else
+            f"{name} 正态（规格限 = {m['sigmas_at_limit']:g}σ，未截断）")
 
 
 

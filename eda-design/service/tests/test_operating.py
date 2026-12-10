@@ -45,8 +45,8 @@ class TestDistributionParse(unittest.TestCase):
     def test_real_table_declares_distributions(self):
         table = ParamTable()
         st = table.stats()
-        self.assertEqual(st["count"], 21)
-        self.assertGreaterEqual(st["with_distribution"], 17)
+        self.assertEqual(st["count"], 24)
+        self.assertGreaterEqual(st["with_distribution"], 20)
         for rec in table.records.values():
             if rec.kind in ("resistor", "capacitor"):
                 self.assertIsNotNone(rec.distribution, rec.lcsc)

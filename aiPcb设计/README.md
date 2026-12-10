@@ -7,11 +7,11 @@
 给嘉立创 EDA 专业版加一层「**指标 → 数学模型 → 元件值 → 仿真 → 落图 → 对账**」的闭环：
 数值全部由求解器产出，语言模型只负责问需求、选拓扑、解释结果、调用工具。
 
-## 现在做到哪了（2026-12-10 · v0.9）
+## 现在做到哪了（2026-12-10 · v0.11）
 
 | 能力 | 状态 | 位置 |
 |---|---|---|
-| 求解骨架（RC 低通、电阻分压） | ✅ 可跑，202 个测试通过 | [实施记录（v0.1→v0.9）](07-实施记录-v0.1.md) |
+| 求解骨架（RC 低通、电阻分压、Sallen-Key） | ✅ 可跑，255 个测试通过 | [实施记录（v0.1→v0.11）](07-实施记录-v0.1.md) |
 | E12/E24/E96 取整 + 无解诊断 | ✅ | 同上 |
 | 含源/负载阻抗的真实 fc 与增益 | ✅ | [模型与判据](02-模型与判据.md) |
 | 容差包络 + Monte Carlo + 曲线 PNG | ✅ | 同上 |
@@ -19,13 +19,13 @@
 | 参数表审计 / 溯源 / 偏压查询 | ✅ `params audit/list/show/bias` | [参数表与数据](04-参数表与数据.md) |
 | 绑定真实料（`--r-part/--c-part`） | ✅ 值+容差+出处进报告 | [实施记录](07-实施记录-v0.1.md) |
 | 本地 HTTP 服务（/health /solve /simulate /xcheck） | ✅ 已联调 | [工具链与 EDA 协同](05-工具链与EDA协同.md) |
-| 参数表（带条件/容差/分布/来源） | ✅ 21 条，容差 81%（有语义 17/17），17 条声明分布 | [参数表与数据](04-参数表与数据.md) |
+| 参数表（带条件/容差/分布/来源） | ✅ 24 条，容差 83.3%（有语义 20/20），20 条声明分布 | [参数表与数据](04-参数表与数据.md) |
 | 偏压曲线采集工具 | ✅ `tools/fetch_dc_bias.py`（规格核对 + 双源比对 + 坐标校验） | 同上 |
-| 偏压曲线（9 只电容） | ✅ 8 只入库（厂商结构化数值，双源比对）；缺 1 只 | [参数表与数据](04-参数表与数据.md) |
+| 偏压曲线（11 只电容） | ✅ 10 只入库（厂商结构化数值，双源比对）；缺 1 只（C14663） | [参数表与数据](04-参数表与数据.md) |
 | ngspice 通路（AC / 瞬态，线性拓扑） | ✅ 解析 vs SPICE 对拍 9 条判据；含 ESL 振铃演示 | [实施记录](07-实施记录-v0.1.md) |
 | ngspice 非线性/开关（二极管/MOS） | ⬜ 需先扩拓扑库 | [仿真与浮窗](06-仿真与浮窗.md) |
 | 平台 `sch netlist --type spice` 导出 | ⚠️ 实测仍返回 no file；已用画布 deck 替代 | [实施记录 v0.6](07-实施记录-v0.1.md) |
-| 结果 → `sch apply` 落图 + 回读对账 | ✅ 8 条判据；rc_lpf 与 divider 真实画布验证 | [实施记录（v0.4/v0.6）](07-实施记录-v0.1.md) |
+| 结果 → `sch apply` 落图 + 回读对账 | ✅ 8 条判据；rc_lpf / divider / sallen_key 真实画布验证 | [实施记录（v0.4/v0.6/v0.11）](07-实施记录-v0.1.md) |
 | 偏压乘子接入求解（显式工作点 + 温度校验） | ✅ `--bias-v`；缺曲线/超范围/温度不符即报错 | [模型与判据](02-模型与判据.md) |
 | 容差分布（参数表声明，截断正态） | ✅ MC 不再默认均匀 | [参数表与数据](04-参数表与数据.md) |
 | 画布 connectivity → SPICE deck | ✅ 结构同构核对；`xcheck --from-canvas` | [工具链与 EDA 协同](05-工具链与EDA协同.md) |
@@ -34,24 +34,28 @@
 | iframe 面板：余量榜/曲线/候选/溯源 | ✅ `/panel/` + WS，43–50ms 更新 | [仿真与浮窗](06-仿真与浮窗.md) |
 | 候选替换（只选真实料，不编价差） | ✅ 点一下换料重算 | 同上 |
 | 面板打包成 `.eext` | ✅ `bin/eda-design eext`：面板内嵌（同源）+ 版本门禁 + 只读白名单 + 确定性 zip | [实施记录 v0.9](07-实施记录-v0.1.md) |
-| 拓扑扩充（Sallen-Key/LDO 稳定性/LED/ADC 分压） | ⬜ | [模块与拓扑库](03-模块与拓扑库.md) |
+| Sallen-Key 二阶低通（求解/仿真/对拍） | ✅ `--topo sallen_key --q`；E96 阻 × E12 容反解，16 角包络 + fc/Q 双分布 | [实施记录 v0.10](07-实施记录-v0.1.md) |
+| Sallen-Key 落图与对账（5 器件 / 6 网络 / 真实运放） | ✅ 8 条判据全过（pin_net 13/13）；四元件绑定 + 运放芯片库 + 逐颗容差 | [实施记录 v0.11](07-实施记录-v0.1.md) |
+| `requirements` 通路（运放规格要求） | ✅ GBW/SR/Iout 带条件输出；缺 `--vout-pk` 标未评估；`--opamp-part` 用芯片库规格自动核对，`--opamp-*` 可覆盖 | [模型与判据](02-模型与判据.md) |
+| 芯片库（厂商相关） | ✅ 首条：TLV9061IDBVR（库身份 + 角色→引脚号映射 + 库规格 + 来源） | [模块与拓扑库](03-模块与拓扑库.md) |
+| Sallen-Key 面板接入 | ⬜ 落图已通；面板仍只覆盖 rc_lpf/divider | [仿真与浮窗](06-仿真与浮窗.md) |
+| 拓扑扩充（LDO 稳定性/LED/ADC 分压） | ⬜ | [模块与拓扑库](03-模块与拓扑库.md) |
 
 ## 从哪开始（下一步只做一件）
 
-**阶段 4（面板 + `.eext`）已完成**：`/panel/` 三栏面板（输入 / 曲线 / 余量榜+候选+溯源），
-服务端算、前端只渲染；改一个值 43–50ms 更新（含 180ms 去抖），候选点一下换料重算；
-面板与 CLI 数值一致有单测钉住，202 个测试通过。
+**v0.11 完成 Sallen-Key 落图与对账**：4 颗无源件（`--r1/r2/c1/c2-part`）+ 1 颗运放
+（`--opamp-part`）全部绑定真实料，playbook 21 步落到真实画布 `SK_LPF_S5`，
+回读 8 条判据全过（`part_set 5/5`、`pin_net 13/13`、`net_members 6/6`、`floating 0`、
+`geometry 0`）。运放的 5 个脚不是按封装猜的，而是芯片库里的"角色→引脚号"映射
+（TLV9061：1=OUT、2=V−、3=IN+、4=IN−、5=V+），落图前还会复核库身份。255 个测试通过。
+细节与真实输出见 [实施记录 v0.11](07-实施记录-v0.1.md)。
 
-宿主接线是最小 `.eext`（`bin/eda-design eext` 生成）：入口先读 `/health` 校验版本，
-再打开包内的 `iframe/panel.html`。面板前端内联在这个页面里（同源），数据仍走本机服务；
-第一版把服务页面当跨源 iframe 嵌入，实测在目标宿主里不绘制，所以改成内联（ADR-023）。
-版本不一致或服务没起时**不开窗**，并说明该更新哪一边；导入后需在扩展配置里勾「允许外部交互」。
-实测证据（含宿主里跨源 iframe 不绘制的对照）见 [实施记录 v0.9](07-实施记录-v0.1.md)。
+下一步只做一件：**Sallen-Key 面板接入**。CLI 与报告已经能看 SK，但面板仍只覆盖
+rc_lpf/divider；把三栏（输入 / 曲线 / 余量榜+候选+溯源）扩到 5 器件拓扑，
+才能让新闭环在 EDA 里可见。之后才是 LDO 稳定性 / LED / ADC 分压与画布事件联动。
+（运放非理想性仍只在 requirements 里，不进仿真；VCC 只落图不入模型。）
 
-下一步只做一件：**拓扑扩充**（先 Sallen-Key，把 `requirements` 通路跑通），
-之后才是 LDO 稳定性 / LED / ADC 分压。面板还差画布事件联动（改了画布要手动刷新输入）。
-
-~~并行补的数据洞~~（已完成）：偏压曲线。9 只电容里 **8 只**从厂商页面的结构化数据取到
+~~并行补的数据洞~~（已完成）：偏压曲线。11 只电容里 **10 只**从厂商页面的结构化数据取到
 （不是照图描点），唯一缺口 C14663 是跨厂商料，显式保留。
 v0.6 起曲线按**显式工作点**乘进求解器（`--bias-v`）：缺曲线/超范围/温度不符即报错，
 BOM 仍显示标称值；理由与边界见 ADR-017。C14663 没有曲线，因此不能做偏压评估。
@@ -63,6 +67,13 @@ cd ~/PCB/test/eda-design
 ./bin/eda-design doctor
 ./bin/eda-design solve   --topo rc_lpf --fc 1k --rs 1k --rl 10k
 ./bin/eda-design solve   --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
+# Sallen-Key：四颗无源件 + 运放都绑真实料（芯片库 C398358 TLV9061IDBVR）
+./bin/eda-design solve   --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+    --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 \
+    --opamp-part C398358
+./bin/eda-design simulate --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+    --vout-pk 1 --mc 300 --points 81 --report sk_demo
+./bin/eda-design xcheck  --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --report sk_x
 ./bin/eda-design simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --mc 300 --report demo
 ./bin/eda-design params audit
 ./bin/eda-design params bias C19702 --voltage 5      # 10µF/10V 在 5V 下只剩 28.3%
@@ -89,6 +100,10 @@ python3 tools/fetch_dc_bias.py --refresh             # 重取偏压曲线（dry-
     --r-part C21190 --c-part C14663 --page RC_LPF_S3 --apply --report s3_rc   # 加 --apply 才写
 ./bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
     --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
+# Sallen-Key（5 器件 / 6 网络）：四颗无源件 + 运放，默认只出计划
+./bin/eda-design layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+    --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 \
+    --opamp-part C398358 --page <空页> --report sk_s5
 ./bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 ```
 
@@ -102,9 +117,9 @@ python3 tools/fetch_dc_bias.py --refresh             # 重取偏压曲线（dry-
 | [04-参数表与数据](04-参数表与数据.md) | 参数 schema、unknown 策略、曲线存法、维护流水线 | 接手册/嘉立创数据 |
 | [05-工具链与EDA协同](05-工具链与EDA协同.md) | easyeda CLI/连接器/事件 API、读写契约、面板通道 | 接 EDA、写落图 |
 | [06-仿真与浮窗](06-仿真与浮窗.md) | 三条仿真路径、面板信息设计、性能与降级 | 做面板与仿真 |
-| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext；真实输出、判据、已知限制 | 交接/复现 |
+| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext、v0.10 Sallen-Key + requirements、v0.11 SK 落图与对账；真实输出、判据、已知限制 | 交接/复现 |
 | [08-路线图](08-路线图.md) | 阶段划分、验收标准、优先级与风险 | 排期 |
-| [09-决策记录](09-决策记录.md) | 23 条关键决策的背景/决定/后果 | 想改方向时 |
+| [09-决策记录](09-决策记录.md) | 27 条关键决策的背景/决定/后果 | 想改方向时 |
 | [10-背景与经验](10-背景与经验.md) | 技能/工具/数据的区别、踩过的坑、与 easyeda-agent 的分工 | 新人接手时 |
 
 ## 三条不能破的约定

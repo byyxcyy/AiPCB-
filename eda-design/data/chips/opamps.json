@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "note": "芯片库（厂商相关）：拓扑厂商无关，落地要运放就必须记下型号、库身份、引脚映射与手册规格。引脚映射不是猜的，是在宿主里放一颗再回读核对出来的（见 07 实施记录 v0.11）。",
+  "chips": [
+    {
+      "lcsc": "C398358",
+      "mpn": "TLV9061IDBVR",
+      "manufacturer": "TI(德州仪器)",
+      "kind": "opamp",
+      "package": "SOT-23-5",
+      "channels": 1,
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "deviceUuid": "650f7b6d14684c9c84dd9656343ddc4e",
+      "symbolUuid": "4706f20efd334a2f83c44bdac97657ab",
+      "pins": {
+        "out": "1",
+        "in_plus": "3",
+        "in_minus": "4",
+        "vcc": "5",
+        "gnd": "2"
+      },
+      "pin_names": {
+        "1": "OUT",
+        "2": "V-",
+        "3": "IN+",
+        "4": "IN-",
+        "5": "V+"
+      },
+      "specs": {
+        "gbw_hz": 10000000,
+        "sr_v_per_s": 6500000,
+        "iout_a": 0.05,
+        "vsupply_min_v": 1.8,
+        "vsupply_max_v": 5.5,
+        "vos_v": 0.0016,
+        "ib_a": 5e-13
+      },
+      "conditions": {
+        "supply": "单电源 1.8–5.5V",
+        "note": "GBW/SR/Iout 取自 EasyEDA 器件库的结构化规格字段；不是本批次实测"
+      },
+      "source": "EasyEDA 器件库记录（C398358 / TLV9061IDBVR / SOT-23-5）+ 宿主 symbol 回读（引脚号-名映射）",
+      "datasheet": {
+        "url": "https://www.ti.com/cn/lit/ds/symlink/tlv9061.pdf"
+      },
+      "verified": "library+symbol-readback",
+      "fetched_at": "2026-12-10"
+    }
+  ]
+}

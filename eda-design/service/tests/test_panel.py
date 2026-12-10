@@ -217,7 +217,7 @@ class TestPanelData(unittest.TestCase):
 
     def test_catalog_endpoint_has_all_parts(self):
         data = panel.catalog_endpoint()
-        self.assertEqual(len(data["items"]), 21)
+        self.assertEqual(len(data["items"]), 24)
         kinds = {x["kind"] for x in data["items"]}
         self.assertIn("resistor", kinds)
         self.assertIn("capacitor", kinds)
@@ -300,7 +300,7 @@ class TestServer(unittest.TestCase):
     def test_catalog_over_get(self):
         resp, body = self._req("GET", "/api/catalog", token=self.TOKEN)
         self.assertEqual(resp.status, 200)
-        self.assertEqual(len(json.loads(body)["items"]), 21)
+        self.assertEqual(len(json.loads(body)["items"]), 24)
 
     def test_health_cors_is_open(self):
         # 扩展入口要用 /health 做版本门禁；它只含版本等元数据

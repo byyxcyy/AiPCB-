@@ -53,14 +53,18 @@ class Part:
 
     ref: str                 # 位号：R1 / C1（已避让项目内其它页）
     role: str                # 模型元素名：R / C / R1 / R2
-    kind: str                # resistor / capacitor
+    kind: str                # resistor / capacitor / opamp
     value: float             # 基本单位数值（Ω / F），与 deck 用的是同一个数
-    display: str             # 与人/与库一致的写法（1kΩ、100nF）
+    display: str             # 与人/与库一致的写法（1kΩ、100nF）；运放是 MPN
     pins: tuple[str, ...]    # 该符号的引脚号，按符号定义
     lcsc: str | None = None
     mpn: str | None = None
     lib_uuid: str | None = None      # device library uuid（sch place --lib）
     device_uuid: str | None = None   # device uuid（sch place --uuid）
+    # deck 里的模型：value=按数值落进网表；ideal_vcvs=理想运放（增益 model_param），
+    # 没有"元件值"可比，必须由 deck.meta 显式声明同一个模型（ADR-024/026）
+    model: str = "value"
+    model_param: float | None = None
 
     @property
     def placeable(self) -> bool:
@@ -73,6 +77,7 @@ class Part:
             "pins": list(self.pins),
             "lcsc": self.lcsc, "mpn": self.mpn,
             "device": {"libraryUuid": self.lib_uuid, "uuid": self.device_uuid},
+            "model": self.model, "modelParam": self.model_param,
         }
 
 
@@ -155,6 +160,9 @@ class Design:
             lcsc=p.get("lcsc"), mpn=p.get("mpn"),
             lib_uuid=(p.get("device") or {}).get("libraryUuid"),
             device_uuid=(p.get("device") or {}).get("uuid"),
+            model=p.get("model") or "value",
+            model_param=(float(p["modelParam"])
+                         if p.get("modelParam") is not None else None),
         ) for p in data["parts"]]
         ext = [External(role=e["role"], value=float(e["value"]),
                         unit=e["unit"], note=e["note"])
@@ -166,18 +174,34 @@ class Design:
 
     # ---- 判据：要落的 ≡ 仿的 ----
     def assert_deck_matches(self, deck_values: dict[str, float],
+                            deck_meta: dict | None = None,
                             rel: float = 1e-9) -> list[str]:
         """板内器件与板外边界，都必须在 deck 里是同一个数。
 
         ``deck_values`` 是 ``netlist.Deck.values``（键为 deck 元件名）。
+        理想运放没有"元件值"：它要求 ``deck_meta`` 明确声明同一个模型增益
+        （当前是 ``opamp_gain``），否则不能算"仿真与落图同源"（ADR-024）。
         返回问题列表（空 = 一致的数值来源）。
         """
+        deck_meta = deck_meta or {}
         want: dict[str, float] = {}
+        problems: list[str] = []
         for p in self.parts:
+            if p.model == "ideal_vcvs":
+                gain = deck_meta.get("opamp_gain")
+                if gain is None:
+                    problems.append(
+                        f"deck 未声明 {p.role}（{p.mpn}）的理想运放模型："
+                        "没有 opamp_gain 就没有可比的对象，不能默认一致")
+                elif abs(float(gain) - float(p.model_param or 0)) > rel * max(
+                        abs(float(gain)), 1.0):
+                    problems.append(
+                        f"deck 的运放增益 {gain!r} 与设计声明的 "
+                        f"{p.model_param!r} 不同源")
+                continue
             want[p.role] = p.value
         for e in self.externals:
             want[e.role] = e.value
-        problems: list[str] = []
         for role, value in want.items():
             if role not in deck_values:
                 problems.append(f"deck 缺少设计元素 {role}（设计值 {value:g}）")
@@ -319,3 +343,115 @@ def divider_design(result: dict, *,
         Net("GND", "ground", (f"{r2_ref}.2",)),
     ]
     return Design("divider", parts, externals, nets, list(notes or []))
+
+
+def sallen_key_design(result: dict, *,
+                      refs: dict[str, str] | None = None,
+                      part_meta: dict[str, dict] | None = None,
+                      opamp: dict | None = None,
+                      notes: list[str] | None = None) -> Design:
+    """Sallen-Key（单位增益）→ 设计网表。
+
+    模型（与 ``netlist.sallen_key_deck`` 逐项对应）::
+
+        IN --[R1]-- N1 --[R2]-- N2 --(+)运放(-)── OUT
+                    |                       |
+                   [C1]--------------------+
+                    |
+        N2 --[C2]-- GND                    OUT 同时接运放反相输入（跟随器）
+
+    板上 5 颗：R1/R2/C1/C2 + 1 颗运放。运放的 5 个脚不是按"常见封装约定"猜的，
+    而是来自芯片库的**角色 → 引脚号**映射（``data/chips/opamps.json``）：
+    TLV9061 的 1=OUT、2=V−、3=IN+、4=IN−、5=V+，接错一个脚 DRC 仍会过。
+
+    板外边界：Rs（源阻抗）与 Rl（负载）进 deck 不落图。
+    运放供电 VCC 只落图不建模：模型是理想 VCVS，不含电源电流/摆幅；
+    VCC 必须由板上电源轨驱动，报告里点名，不能当成"图上有就算完"。
+    """
+    refs = refs or {}
+    part_meta = part_meta or {}
+    if not opamp:
+        raise DesignError(
+            "Sallen-Key 落图需要运放型号（--opamp-part <LCSC>）："
+            "没有符号与引脚映射就画不出 5 脚器件，不能用通用运放符号顶替")
+    R1, R2 = float(result["R1"]), float(result["R2"])
+    C1, C2 = float(result["C1"]), float(result["C2"])
+    rs = float(result.get("rs_ohm") or 0.0)
+    rl = result.get("rl_ohm")
+    rl = float("inf") if rl is None else float(rl)
+
+    r1_ref = refs.get("R1", "R1")
+    r2_ref = refs.get("R2", "R2")
+    c1_ref = refs.get("C1", "C1")
+    c2_ref = refs.get("C2", "C2")
+    u_ref = refs.get("U", "U1")
+
+    def _passive(ref: str, role: str, kind: str, value: float, display: str,
+                 meta: dict) -> Part:
+        return Part(ref=ref, role=role, kind=kind, value=value,
+                    display=display, pins=_pin_names(2),
+                    lcsc=meta.get("lcsc"), mpn=meta.get("mpn"),
+                    lib_uuid=meta.get("libraryUuid"),
+                    device_uuid=meta.get("uuid"))
+
+    m1 = part_meta.get("R1") or {}
+    m2 = part_meta.get("R2") or {}
+    mc1 = part_meta.get("C1") or {}
+    mc2 = part_meta.get("C2") or {}
+
+    pins = {role: str(num) for role, num in (opamp.get("pins") or {}).items()}
+    need = ("out", "in_plus", "in_minus", "vcc", "gnd")
+    missing = [r for r in need if not pins.get(r)]
+    if missing:
+        raise DesignError(
+            f"运放 {opamp.get('mpn') or opamp.get('lcsc')} 缺少引脚角色 {missing}："
+            "芯片库必须给出 5 个脚的角色→引脚号映射")
+
+    parts = [
+        _passive(r1_ref, "R1", "resistor", R1,
+                 m1.get("value") or result.get("R1_human", ""), m1),
+        _passive(r2_ref, "R2", "resistor", R2,
+                 m2.get("value") or result.get("R2_human", ""), m2),
+        _passive(c1_ref, "C1", "capacitor", C1,
+                 mc1.get("value") or result.get("C1_human", ""), mc1),
+        _passive(c2_ref, "C2", "capacitor", C2,
+                 mc2.get("value") or result.get("C2_human", ""), mc2),
+        Part(ref=u_ref, role="U", kind="opamp", value=0.0,
+             display=opamp.get("mpn") or opamp.get("lcsc") or "opamp",
+             pins=tuple(sorted(pins.values(), key=lambda s: int(s))),
+             lcsc=opamp.get("lcsc"), mpn=opamp.get("mpn"),
+             lib_uuid=opamp.get("libraryUuid"),
+             device_uuid=opamp.get("uuid") or opamp.get("deviceUuid"),
+             model="ideal_vcvs", model_param=1e6),
+    ]
+
+    externals = [External("Rs", rs, "Ω", "源阻抗：板外，进 deck 不落图")]
+    if rl != float("inf"):
+        externals.append(External("Rl", rl, "Ω", "负载阻抗：板外，进 deck 不落图"))
+
+    nets = [
+        Net("IN", "port_in", (f"{r1_ref}.1",)),
+        # N1：R1 与 R2 之间，C1 从这里接到 OUT
+        Net("N1", "local", (f"{r1_ref}.2", f"{r2_ref}.1", f"{c1_ref}.1")),
+        # N2：R2 之后，C2 下地，运放同相输入
+        Net("N2", "local", (f"{r2_ref}.2", f"{c2_ref}.1", f"{u_ref}.{pins['in_plus']}")),
+        # 单位增益反馈：OUT 同时接运放输出与反相输入，C1 回接到 OUT
+        Net("OUT", "port_out", (f"{u_ref}.{pins['out']}",
+                                f"{u_ref}.{pins['in_minus']}", f"{c1_ref}.2")),
+        Net("GND", "ground", (f"{c2_ref}.2", f"{u_ref}.{pins['gnd']}")),
+        # 供电是真实网络，但不进模型：理想 VCVS 没有电源脚
+        Net("VCC", "power", (f"{u_ref}.{pins['vcc']}",)),
+    ]
+
+    out_notes = list(notes or [])
+    out_notes.append(
+        f"运放 {opamp.get('mpn')}：引脚 "
+        + "、".join(f"{k}={pins[k]}" for k in need)
+        + "（来自芯片库的角色→引脚号映射，不是按封装猜的）")
+    out_notes.append(
+        "运放供电 VCC 只落图：模型是理想 VCVS（增益 1e6），不含电源电流/摆幅/GBW；"
+        "VCC 必须由板上电源轨驱动，否则这颗运放不工作")
+    out_notes.append(
+        "画布上运放的 Value 是 `={Manufacturer Part}`（不是数值），"
+        "对账按 MPN 比对；四颗无源件按参数表 Value 比对")
+    return Design("sallen_key", parts, externals, nets, out_notes)

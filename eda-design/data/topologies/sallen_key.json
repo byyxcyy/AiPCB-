@@ -1,0 +1,129 @@
+{
+  "id": "topo.sallen_key_lpf_unity",
+  "kind": "topology",
+  "title": "二阶 Sallen-Key 低通（单位增益）",
+  "ports": [
+    {
+      "name": "IN",
+      "type": "analog",
+      "role": "source",
+      "z": "rs"
+    },
+    {
+      "name": "OUT",
+      "type": "analog",
+      "role": "out",
+      "z": "rl"
+    },
+    {
+      "name": "GND",
+      "type": "ground"
+    }
+  ],
+  "variables": {
+    "R1": {
+      "unit": "ohm",
+      "range": [
+        10,
+        1000000
+      ],
+      "series": "E96"
+    },
+    "R2": {
+      "unit": "ohm",
+      "range": [
+        10,
+        1000000
+      ],
+      "series": "E96",
+      "note": "设计中固定 R1=R2（等阻值），Q 只由容值比决定"
+    },
+    "C1": {
+      "unit": "F",
+      "range": [
+        1e-10,
+        1e-05
+      ],
+      "series": "E12"
+    },
+    "C2": {
+      "unit": "F",
+      "range": [
+        1e-10,
+        1e-05
+      ],
+      "series": "E12"
+    }
+  },
+  "spec": {
+    "fc": "Hz",
+    "q": "无量纲（品质因数；ζ = 1/(2Q)）",
+    "rs": "ohm",
+    "rl": "ohm",
+    "vout_pk": "V（峰值；用于 SR / Iout 要求）"
+  },
+  "models": [
+    {
+      "name": "H",
+      "expr": "1/(1+s*C2*(Rs+R1+R2)+s^2*R1*R2*C1*C2*(1+Rs/R1))"
+    },
+    {
+      "name": "f0",
+      "expr": "1/(2*pi*sqrt(R1*R2*C1*C2*(1+Rs/R1)))",
+      "note": "自然频率；Rs=0 时退化为 1/(2*pi*sqrt(R1*R2*C1*C2))"
+    },
+    {
+      "name": "Q",
+      "expr": "sqrt(R1*R2*C1*C2*(1+Rs/R1))/(C2*(Rs+R1+R2))",
+      "note": "等阻值时 Q = 0.5*sqrt(C1/C2)"
+    },
+    {
+      "name": "fc",
+      "expr": "f0*sqrt((2-1/Q^2+sqrt((2-1/Q^2)^2+4))/2)",
+      "note": "-3dB 频率；Q>1/sqrt(2) 时高于 f0，Q=1/sqrt(2) 时等于 f0"
+    },
+    {
+      "name": "dc_gain",
+      "expr": "1",
+      "note": "理想跟随器：Rl 只决定输出电流，不拉低增益"
+    }
+  ],
+  "requirements": {
+    "opamp": {
+      "GBW": ">=100*fc",
+      "SR": ">=2*pi*fc*Vout_pk",
+      "Iout": ">=Vout_pk/Rl"
+    }
+  },
+  "validity": {
+    "f_max_hz": 100000,
+    "q_range": [
+      0.3,
+      20
+    ],
+    "rules": [
+      "fc <= 100kHz：再高时 GBW 要求 >10MHz，需按实际运放重新评估",
+      "Rs <= R/20：否则源阻抗参与决定 f0 与 Q（模型仍算，但要明确标注）",
+      "0.3 <= Q <= 20：Q 更大时 C1/C2 > 100，容差与寄生灵敏度急剧上升"
+    ],
+    "assumptions": [
+      "运放理想（增益无穷、GBW 足够、输出阻抗 0、无输入偏置电流）",
+      "元件为理想线性 lumped 元件，无寄生 ESL/ESR",
+      "单位增益跟随器实现（增益 K=1）；K>1 的 SK 变体未建"
+    ]
+  },
+  "tradeoffs": {
+    "parts": 5,
+    "parts_note": "2 电阻 + 2 电容 + 1 运放",
+    "sensitivity": "fc 对 R1/R2/C1/C2 都敏感；Q 只对 C1/C2 敏感（等阻值）",
+    "vs_rc_lpf": "二阶滚降 40dB/dec、Q 可调；代价是多一颗运放与四颗无源件，且运放 GBW 成为新约束"
+  },
+  "known_issues": [
+    "等阻值设计下 Q 只能取 E12 容值比（0.5*sqrt(C1/C2)），Q=0.707 通常落到 0.72 附近",
+    "理想运放模型不包含有限 GBW/压摆率/失调——这些只以 requirements 形式输出，不参与仿真",
+    "Rl 不改变传递函数（理想输出阻抗 0），只进 Iout 要求；真实运放的输出摆幅未建模",
+    "偏压降容未接入（多电容需逐颗工作点，不能用单个 --bias-v）"
+  ],
+  "maturity": "golden",
+  "maturity_note": "解析 + ngspice AC/OP/瞬态对拍（9 条判据）+ requirements（v0.10）+ 真实料落图对账 8 条判据（v0.11）；面板仍未接，因此不是 measured"
+}

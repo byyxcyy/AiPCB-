@@ -37,7 +37,8 @@ def _params_table_md(params: list[dict]) -> list[str]:
             page_txt = f"[PDF]({url})"
         else:
             page_txt = "—"
-        tolerance = p.get("tolerance") or "unknown（不参与容差分析）"
+        tolerance = ("不适用（芯片）" if p.get("kind") == "opamp"
+                     else p.get("tolerance") or "unknown（不参与容差分析）")
         bias = "—"
         if p.get("has_dc_bias") and p.get("dc_bias_range"):
             lo, hi = p["dc_bias_range"]
@@ -45,7 +46,7 @@ def _params_table_md(params: list[dict]) -> list[str]:
         elif p.get("kind") == "capacitor":
             bias = "未采集"
         src = (p.get("source") or "—").replace("|", "\\|")
-        lines.append(f"| {p.get('role') or '—'} | {p.get('lcsc')} | {p.get('mpn')} | "
+        lines.append(f"| {p.get('ref') or p.get('role') or '—'} | {p.get('lcsc')} | {p.get('mpn')} | "
                      f"{p.get('value') or '—'} | {tolerance} | {bias} | {page_txt} | {src} |")
     return lines
 
@@ -130,6 +131,64 @@ def _canvas_deck_md(info: dict) -> list[str]:
                  + ("（画布上的电路与模型网表是同一个电路）"
                     if info.get("verdict") == "match" else "（存在差异，见上表）"))
     return lines
+
+
+def _requirements_md(result: dict) -> list[str]:
+    """requirements 是拓扑的输出：写清"要求什么、在什么条件下、怎么来的"。"""
+    reqs = result.get("requirements") or []
+    if not reqs:
+        return []
+    lines = ["## 运放规格要求（requirements）", "",
+             "| 要求 | 表达式 | 值 | 条件 | 状态 / 来源 |",
+             "|---|---|---|---|---|"]
+    for r in reqs:
+        if r.get("status") != "computed":
+            val, cond = "—", "—"
+            label = "不适用" if r.get("status") == "not_applicable" else "未评估"
+            note = f"{label}：{r.get('reason') or '缺条件'}"
+        else:
+            if "value_hz" in r and r["value_hz"] is not None:
+                val = _fmt_eng(r["value_hz"], "Hz")
+            elif "value_v_per_s" in r and r["value_v_per_s"] is not None:
+                val = f"{r['value_v_per_s'] / 1e6:.4g} V/µs"
+            elif "value_a" in r and r["value_a"] is not None:
+                val = f"{r['value_a'] * 1e3:.4g} mA"
+            else:
+                val = "—"
+            cond = r.get("condition") or "—"
+            note = r.get("source") or "—"
+        lines.append(f"| {r['name']} | `{r['expr']}` | {val} | {cond} | {note} |")
+    op = result.get("opamp")
+    if op:
+        lines += ["", "候选运放规格匹配：", "",
+                  "| 要求 | 实测 | 要求值 | 结果 | 说明 |", "|---|---|---|---|---|"]
+        for row in op.get("rows") or []:
+            mark = ("—" if row.get("applicable") is False
+                    else {True: "✅", False: "❌", None: "—"}[row["pass"]])
+            lines.append(f"| {row['name']} | {_req_fmt(row, row['actual'])} "
+                         f"| {_req_fmt(row, row['required'])} | {mark} "
+                         f"| {row.get('note') or ''} |")
+        lines += ["", f"**规格匹配结论: {op.get('verdict')}**（{op.get('note')}）"]
+    lines.append("")
+    return lines
+
+
+def _req_fmt(row: dict, v) -> str:
+    """把 requirement 的原始数值按量纲写成可读值（GBW 用 Hz、SR 用 V/µs、电流用 mA）。"""
+    if v is None:
+        return "—"
+    if row.get("name") == "GBW":
+        return _fmt_eng(v, "Hz")
+    if row.get("name") == "SR":
+        return f"{v / 1e6:.4g} V/µs"
+    if row.get("name") == "Iout":
+        return f"{v * 1e3:.4g} mA"
+    return f"{v:.4g}"
+
+
+def _fmt_eng(v: float, unit: str) -> str:
+    from .units import fmt
+    return fmt(v, unit)
 
 
 def _spice_md(s: dict) -> list[str]:
@@ -228,9 +287,10 @@ def _layout_md(lay: dict) -> list[str]:
     canvas = lay.get("canvas") or {}
     if canvas.get("parts"):
         lines += ["", "画布上实际是：", ""]
-        lines += ["| 位号 | LCSC | Value |", "|---|---|---|"]
+        lines += ["| 位号 | LCSC | Value / MPN |", "|---|---|---|"]
         for ref, v in canvas["parts"].items():
-            lines.append(f"| {ref} | {v.get('lcsc') or '—'} | {v.get('value') or '—'} |")
+            shown = v.get("value") or v.get("mpn") or "—"
+            lines.append(f"| {ref} | {v.get('lcsc') or '—'} | {shown} |")
 
     crit = lay.get("criteria") or []
     if crit:
@@ -287,6 +347,9 @@ def to_markdown(report: dict) -> str:
     if not warns and not errs:
         lines.append("- ✅ 所有已实现判据通过")
     lines.append("")
+    req = _requirements_md(r)
+    if req:
+        lines.extend(req)
     op = (report.get("extras") or {}).get("operating_point") or r.get("operating_point")
     if op:
         lines.extend(_operating_md(op))
@@ -364,6 +427,9 @@ def to_markdown(report: dict) -> str:
                         "但本拓扑/本版没有可用的温度模型）")
     for item in uncovered:
         lines.append(f"- {item}")
+    if r.get("requirements"):
+        lines.append("- 运放非理想性（有限 GBW 对 Q 的侵蚀、压摆率/输出摆幅失真、"
+                     "输入偏置与失调）：只以 requirements 表达，未进仿真（ADR-024）")
     return "\n".join(lines) + "\n"
 
 
