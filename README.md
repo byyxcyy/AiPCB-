@@ -8,13 +8,14 @@
 | 路径 | 内容 |
 |---|---|
 | `aiPcb设计/` | 设计文档：总体架构、模型与判据、拓扑库、参数表、工具链、路线图、ADR |
-| `eda-design/` | 可运行实现：求解器 + 容差/Monte Carlo + ngspice 对拍 + 可审计报告 + 本地服务 |
+| `eda-design/` | 可运行实现：求解器 + 容差/Monte Carlo + ngspice 对拍 + 落图对账 + 可审计报告 + 本地服务 |
 
 ## 现在做到哪了
 
 - **阶段 0/1**：RC 低通与电阻分压求解；21 条真实料参数表（容差覆盖 81%，有容差语义的 17/17）
-- **阶段 2**：ngspice 对拍（AC / 瞬态 / 直流工作点），9 条判据；62 个测试通过
-- **下一步**：阶段 3 落图与回读对账（`sch apply` → `sch read`）
+- **阶段 2**：ngspice 对拍（AC / 瞬态 / 直流工作点），9 条判据
+- **阶段 3**：设计网表 → playbook → `sch apply` → 回读对账，8 条判据；88 个测试通过
+- **下一步**：阶段 4 iframe 面板（余量榜 / 曲线 / 候选替换）
 
 详见 [设计文档入口](aiPcb设计/README.md) 与 [路线图](aiPcb设计/08-路线图.md)。
 
@@ -25,6 +26,11 @@ cd eda-design
 ./bin/eda-design doctor
 ./bin/eda-design solve  --topo rc_lpf --fc 1k --rs 100 --rl 1M
 ./bin/eda-design xcheck --topo rc_lpf --fc 1k --rs 100 --rl 1M --report phase2_demo
+
+# 落图与对账（需要 EasyEDA 开着 + easyeda daemon 就绪）
+./bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+    --r-part C21190 --c-part C14663 --page <页名> --apply --report s3_rc
+./bin/eda-design reconcile --plan out/layout/s3_rc/plan.json
 ```
 
 需要 ngspice 时（无需 root）：

@@ -14,11 +14,17 @@
 
 | 命令 | 用途 |
 |---|---|
-| `easyeda sch read` | 一次拿 components + nets + check（官方制造网表，权威） |
-| `easyeda sch netlist --type spice` | 导出 SPICE 网表给外部仿真 |
+| `easyeda sch read` | 一次拿 components + nets + check（官方制造网表，权威）；`context.documentUuid` 用于防串页 |
+| `easyeda sch check --json` | 结构化 findings；`summary` 里的电气/版式计数可直接进判据 |
+| `easyeda sch pages` / `sch list --all-pages` | 页 uuid 解析；跨页已用位号（落图前避让） |
+| `easyeda sch place` | 按 device uuid 放器件；`--designator` 原子定位号 |
+| `easyeda sch connect` / `disconnect` | 引脚 → 桩线 + netflag/netport；带 `geometryGuard` |
+| `easyeda lib by-lcsc` | LCSC → (libraryUuid, deviceUuid, 库里的值写法) |
+| `easyeda sch export-image` | 按图元渲染 PNG/SVG/PDF（不依赖视口，可截图存档） |
+| `easyeda sch netlist --type spice` | ⚠️ 实测当前宿主返回 `Netlist export returned no file`；默认 `.enet` 导出可用 |
 | `easyeda sch geometry` | 器件/引脚/导线几何 |
 | `easyeda sch check` / `bridge-check` / `drc` / `gate` | 四道门禁 |
-| `easyeda sch apply <playbook>` | 从数据生成图元（带断言、可回滚） |
+| `easyeda sch apply <playbook>` | 从数据生成图元（带断言、可回滚）；`flags` 是 map，步里没有 `note` 字段（实测会被拒） |
 | `easyeda sch block-apply <id>` | 模块实例化 + 端口绑定 + 内部连 |
 | `easyeda sch destagger` | 批量消标签重叠 |
 | `easyeda sch zones` / `zone-arrange` / `sheet tidy` | 功能区认领与整页排布 |
@@ -47,15 +53,16 @@
 验：sch read 回读 → 与模型网表比对（结构 + 参数 + 连接）→ 不一致即停
 ```
 
-三条硬规则：
+三条硬规则（v0.4 起全部由代码执行，不靠自觉）：
 
-1. **写只有一个入口**（CLI），面板与 AI 只发意图；
-2. **写后必须回读**，`ok:true` 不等于落地；
-3. **几何/电气门禁不过不改下一步**。
+1. **写只有一个入口**（CLI），面板与 AI 只发意图 —— 落图只发 `sch apply`；
+2. **写后必须回读**，`ok:true` 不等于落地 —— `layout --apply` 落完立即对账，不等下次；
+3. **几何/电气门禁不过不改下一步** —— 电气类计数进判据；版式类单列，不冒充通过。
 
-> 阶段 2 的 deck 目前由求解结果本地生成（`netlist.py`），还没用
-> `easyeda sch netlist --type spice` 的导出网表。接的时候必须让「仿真的网表」
-> 与「要落的网表」是同一份；否则对拍通过也说明不了画布上的电路正确。
+> 阶段 2 的 deck 仍由求解结果本地生成（`netlist.py`），
+> 但已用 `assert_deck_matches` 与设计网表**逐项对死**（同一组数值）。
+> `easyeda sch netlist --type spice` 的导出在本机实测不可用（返回 no file），
+> 因此"生成路径合一"仍未完成——这是已知缺口，不是已完成项。
 
 ## 5. 面板通道
 
@@ -74,11 +81,50 @@
 | 标签重叠 | `layout-lint` 看不见；要 `clusters --strict` + `destagger` |
 | 平台仿真 API 是 @beta | 先走自己的 `sch netlist --type spice` |
 
-## 7. 落图（下一步要做的事）
+## 7. 落图（v0.4 已实现）
 
-1. 求解结果 → playbook（器件 + 坐标 + 网络 + 断言）；
-2. `easyeda sch apply` 执行；
-3. `sch read` 回读，与模型网表比对：器件数、连接关系、位号、值；
-4. 差异 → 停止并报告，不自动“修正”成看起来对的样子。
+闭环由两段组成，中间是一份可审计的文件，不是一个黑盒命令：
 
-这一步做完，“数学算出来的图”和“画布上的图”才是同一个对象。
+```
+求解结果 ──> 设计网表(design.json) ──> playbook.json ──> sch apply ──> sch read/check ──> 对账
+                │                                                                        │
+                └──────────────── 同源核对：deck 里的数 ≡ 设计里的数 ────────────────────┘
+```
+
+| 环节 | 谁做 | 产物 |
+|---|---|---|
+| 设计网表 | `eda-design layout` | `out/layout/<名>/plan.json`（器件/网络/板外边界/位号避让） |
+| playbook | 同上（纯函数） | `playbook.json`（guard → place → connect → save → verify） |
+| 执行 | `easyeda sch apply` | checkpoint + 每步 geometryGuard |
+| 对账 | `eda-design reconcile --plan` | 8 条判据 + 差异列表 + 报告节 |
+
+```bash
+# 只出计划，不写画布（默认）
+bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+    --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
+
+# 写画布 + 立刻回读对账（写后必须回读）
+bin/eda-design layout ... --page RC_LPF_S3 --apply --report s3_rc
+
+# 之后随时可重核对（不重新求解，用计划里的设计网表）
+bin/eda-design reconcile --plan out/layout/s3_rc/plan.json
+```
+
+四条实现上的硬规则：
+
+1. **板外边界显式化**：Rs（源阻抗）、Rl（负载）、Vin（激励）进 deck 不落图，
+   报告里单列。它们不是"忘了画"，是假设。
+2. **位号先分配再落**：平台在项目内位号冲突时会自动改名（实测 R1→R2）。
+   落图前读全项目位号、避让、写进报告，否则设计网表与画布永远差一位。
+3. **回读要验页**：`sch read` 的 `context.documentUuid` 必须等于目标页；
+   不一致重试一次，仍不一致报错（退出码 3）。串页的 `ok:true` 是最危险的返回。
+4. **版式不冒充电气**：`sch check` 的电气类计数（悬空/几何-网表/多网线/交叉/压脚）
+   进判据；marker-overlap、titleblock 只进"版式提示"。
+
+连接方式：每条网络用同名 flag（`net_port_in` / `net_port_out` / `ground`），
+电气等价性由官方制造网表背书（`pin_net` 直接读它）。逐条导线的视觉路由属阶段 4，
+不自研排布——版式优化用 `layout-lint` / `destagger` / `autoconnect`。
+
+> 还没做的：`easyeda sch netlist --type spice` 的真实导出（当前 deck 仍由
+> `netlist.py` 从同一组求解值生成，并由 `assert_deck_matches` 与设计网表对死）。
+> 接上之后，"仿的网表"与"落的网表"连生成路径都合一。

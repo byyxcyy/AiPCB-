@@ -13,7 +13,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, report, simulate, spice, xcheck
+from . import __version__, canvas, design, netlist, playbook, reconcile, report, simulate, spice, xcheck
 from .params import DATA_ROOT, ParamError, ParamTable, parse_tolerance
 from .topologies import REGISTRY, get as get_topology
 from .units import UnitError, parse
@@ -130,6 +130,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 break
     checks.append(("easyeda CLI", easyeda or "未安装（画布读写需要）",
                    "ok" if easyeda else "warn"))
+    if easyeda:
+        try:
+            connected = canvas.daemon_ok()
+        except canvas.CanvasMissing:
+            connected = False
+        checks.append(("画布连接",
+                       "daemon 就绪（可落图/对账）" if connected
+                       else "daemon 未连接（落图需要；只做计算/仿真可忽略）",
+                       "ok" if connected else "warn"))
 
     hit = spice.find_ngspice()
     if hit:
@@ -455,6 +464,271 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 
 
 
+# ---------------------------------------------------------------------------
+# 阶段 3：落图与对账
+# ---------------------------------------------------------------------------
+
+_REF_PREFIX = {"R": "R", "C": "C"}
+
+
+def _alloc_refs(roles: list[str], used: set[str]) -> tuple[dict[str, str], list[str]]:
+    """按项目内已用位号分配新位号（避免平台自动改名，保证设计=画布）。"""
+    refs: dict[str, str] = {}
+    notes: list[str] = []
+    for role in roles:
+        prefix = _REF_PREFIX[role]
+        i = 1
+        while f"{prefix}{i}" in used:
+            i += 1
+        ref = f"{prefix}{i}"
+        used.add(ref)
+        refs[role] = ref
+        if ref != f"{prefix}1":
+            notes.append(f"位号避让：{role} 用 {ref}（{prefix}1 已被项目其他页占用）")
+    return refs, notes
+
+
+def _part_meta(parts: list[dict]) -> dict[str, dict]:
+    """参数表记录 + 器件库身份（sch place 需要 libraryUuid + uuid）。"""
+    lcscs = [p["lcsc"] for p in parts if p.get("lcsc")]
+    devices = canvas.resolve_devices(lcscs)
+    out: dict[str, dict] = {}
+    for p in parts:
+        dev = devices[p["lcsc"]]
+        out[p["role"]] = {
+            "lcsc": p["lcsc"],
+            "mpn": p["mpn"],
+            # 用参数表里的写法（手册/库记录同源）：画布若与它不一致，是**发现**，
+            # 不是自动对齐——落图对账不能自我实现。
+            "value": p["value"],
+            "libraryUuid": dev["libraryUuid"],
+            "uuid": dev["uuid"],
+        }
+    return out
+
+
+def _build_design(topo: str, result: dict, parts: list[dict]) -> design.Design:
+    if topo != "rc_lpf":
+        raise design.DesignError(
+            "落图目前只支持 rc_lpf：分压的料号绑定（--r1-part/--r2-part）还没做，"
+            "现在给它落图只能靠猜料号，不如不做")
+    bound = {p["role"] for p in parts}
+    if not {"R", "C"} <= bound:
+        raise design.DesignError(
+            "落图要求同时绑定 R 与 C：--r-part <LCSC> --c-part <LCSC>。"
+            "没有料号 = 画布上没有可放置的符号，不能用相似器件顶替")
+    refs, notes = _alloc_refs(["R", "C"], canvas.used_designators())
+    return design.rc_lpf_design(result, refs=refs, part_meta=_part_meta(parts),
+                                notes=notes)
+
+
+def _assert_page_empty(page_uuid: str, label: str) -> None:
+    """落图只写空页：不在已有电路上叠画，也让「同一份 playbook 跑两遍」不可能。
+
+    这一步放在生成产物之前——否则一次失败的落图会覆盖掉上一次成功的计划。
+    """
+    read = canvas.read_page(page_uuid)["result"]
+    parts = [c for c in (read.get("components") or [])
+             if c.get("componentType") == "part"]
+    if parts:
+        names = "、".join(sorted(c.get("designator") or "?" for c in parts)[:8])
+        raise design.DesignError(
+            f"目标页 {label} 已有 {len(parts)} 个器件（{names}…）：落图只写空页。"
+            "换一页（--page），或先清空该页再落——不在别人的图上叠画")
+
+
+def _deck_cross_check(result: dict) -> tuple[dict, list[str]]:
+    """同一组数值生成 deck，并核对「要落的」与「仿的」逐项同源。"""
+    rl = math.inf if result.get("rl_ohm") is None else result["rl_ohm"]
+    deck = netlist.rc_lpf_deck(result["R"], result["C"], result["rs_ohm"], rl,
+                               fmin=10, fmax=1e6)
+    return deck, deck.check()
+
+
+def _do_reconcile(d: design.Design, page_uuid: str) -> dict:
+    read = canvas.read_page(page_uuid)["result"]
+    values = canvas.components_with_values(page_uuid)
+    chk = canvas.check(page_uuid)
+    return reconcile.compare(d, read, values, chk)
+
+
+def _print_plan(d: design.Design, page_uuid: str, pb: dict, deck_problems: list[str],
+                design_problems: list[str], plan_path: str, pb_path: str) -> None:
+    print(f"拓扑: {d.topology}  页面: {page_uuid}")
+    print(f"设计网表: {len(d.parts)} 器件 / {len(d.nets)} 网络 / "
+          f"{len(d.externals)} 个板外边界")
+    for p in d.parts:
+        print(f"  {p.ref:4} {p.role:3} {p.display:8} {p.lcsc}  "
+              f"{p.mpn}  lib={p.lib_uuid} dev={p.device_uuid}")
+    for n in d.nets:
+        print(f"  网络 {n.name:4} {design.NET_KIND_LABEL[n.kind]:6} {' '.join(n.pins)}")
+    if d.externals:
+        print("  板外（进 deck，不落图）: "
+              + "、".join(f"{e.role}={e.display}" for e in d.externals))
+    ok = not deck_problems and not design_problems
+    print(f"deck 交叉核对: {'一致（要落的与仿的是同一组数）' if ok else '✗ 不一致'}")
+    for line in deck_problems + design_problems:
+        print(f"  ✗ {line}")
+    s = playbook.summary(pb)
+    print(f"playbook: {pb_path}（{s['steps']} 步：guard {s['guard']} / "
+          f"place {s['place']} / connect {s['connect']} / save {s['save']} / "
+          f"verify {s['verify']}）")
+    print(f"plan: {plan_path}")
+    for note in d.notes:
+        print(f"  ⚠ {note}")
+
+
+def _print_reconcile(payload: dict, page_uuid: str) -> None:
+    c = payload["canvas"]
+    print(f"回读: 页面 {page_uuid}，{len(c['parts'])} 器件 / {len(c['nets'])} 网络")
+    print("画布上实际是:")
+    for ref, v in c["parts"].items():
+        print(f"  {ref:4} {str(v.get('lcsc')):11} {v.get('value')}")
+    for name, pins in c["nets"].items():
+        print(f"  网络 {name:6} {' '.join(pins)}")
+    bad = [x for x in payload["criteria"] if not x["pass"]]
+    for x in payload["criteria"]:
+        mark = "✓" if x["pass"] else "✗"
+        print(f"  {mark} {x['name']:12} {x['value']}  （要求 {x['limit']}）")
+    if payload["diff"]:
+        print("差异:")
+        for line in payload["diff"]:
+            print(f"  - {line}")
+    if payload.get("advisories"):
+        print("版式（不影响电气对账）: " + "，".join(payload["advisories"]))
+    print(f"结论: {payload['verdict']}（{len(payload['criteria'])} 条判据，"
+          f"{len(bad)} 条未通过）")
+
+
+def _origin(text: str) -> tuple[float, float]:
+    try:
+        x, y = (float(v) for v in str(text).split(","))
+    except Exception as exc:
+        raise ParamError(f"--origin 应形如 200,300，收到 {text!r}") from exc
+    return (x, y)
+
+
+def _plan_result_summary(plan: dict) -> dict:
+    """reconcile 的独立报告没有"求解结果"一节，用计划里的设计摘要代替。"""
+    d = plan.get("design") or {}
+    return {
+        "topology": d.get("topology"),
+        "source": "design netlist（落图计划）",
+        "parts": [f"{p['ref']}={p['display']}({p['lcsc']})" for p in d.get("parts") or []],
+        "externals": [f"{e['role']}={e.get('display') or e['value']}"
+                      for e in d.get("externals") or []],
+    }
+
+
+def cmd_layout(args: argparse.Namespace) -> int:
+    result, parts = _solve_from_args(args)
+    if result.get("feasibility") == "infeasible":
+        print("✗ 无解，无法落图")
+        for e in result.get("errors", []):
+            print("  " + e)
+        return 2
+
+    page_uuid = canvas.resolve_page(args.page)
+    _assert_page_empty(page_uuid, args.page)
+    d = _build_design(args.topo, result, parts)
+    deck, deck_problems = _deck_cross_check(result)
+    design_problems = d.assert_deck_matches(deck.values)
+
+    outdir = Path(args.out or "out") / "layout" / (args.report or args.topo)
+    outdir.mkdir(parents=True, exist_ok=True)
+    pb_path = str(outdir / "playbook.json")
+    plan_path = str(outdir / "plan.json")
+    # deck 与落图一起留档：报告可查"仿的是哪份网表"
+    deck_path = outdir / "deck.cir"
+    deck_path.write_text(deck.text, encoding="utf-8")
+    pb = playbook.build(d, page_uuid,
+                        origin=_origin(args.origin), dx=args.dx)
+    playbook.write(pb, pb_path)
+    plan = {
+        "schemaVersion": 1,
+        "page": {"uuid": page_uuid, "label": args.page},
+        "design": d.to_dict(),
+        "playbook": pb_path,
+        "deck": {
+            "path": str(deck_path),
+            "values": deck.values,
+            "assertions": deck_problems,
+            "design_assertions": design_problems,
+        },
+    }
+    Path(plan_path).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n",
+                               encoding="utf-8")
+
+    if not args.json:
+        _print_plan(d, page_uuid, pb, deck_problems, design_problems, plan_path, pb_path)
+
+    if deck_problems or design_problems:
+        # 要落的和仿的不是同一组数：不写画布（ADR-012）
+        print("✗ 交叉核对未通过，拒绝落图：先修模型/deck，不要落一张算不准的图")
+        return 2
+
+    if not args.apply:
+        if args.json:
+            _dump({"plan": plan, "playbook": pb, "applied": False})
+        else:
+            print("未写画布：加 --apply 才落图（先看计划，同意后再写）")
+        return 0
+
+    # 写画布不自己实现：只调 easyeda CLI（ADR-001）；写后必须回读（规则 2）
+    applied = canvas.apply_playbook(pb_path, page=page_uuid, yes=True)
+    payload = _do_reconcile(d, page_uuid)
+    payload["page"] = {"uuid": page_uuid, "label": args.page}
+    payload["playbook"] = {"path": pb_path, "summary": playbook.summary(pb),
+                           "engine": applied}
+    payload["applied"] = True
+
+    if args.report:
+        extras = {"layout": payload, "topology_meta": _topology_meta(args.topo),
+                  "params": parts}
+        r = report.design_report(result, extras)
+        jp, mp = report.write(r, str(outdir), args.report)
+        payload.setdefault("artifacts", {}).update({"report_json": jp, "report_md": mp})
+
+    if args.json:
+        _dump(payload)
+    else:
+        _print_reconcile(payload, page_uuid)
+        if args.report:
+            print(f"  报告: {payload['artifacts']['report_json']}  "
+                  f"{payload['artifacts']['report_md']}")
+    return 0 if payload["verdict"] == "match" else 2
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    path = Path(args.plan)
+    if not path.exists():
+        print(f"✗ 找不到落图计划: {path}（先跑 layout 生成）", file=sys.stderr)
+        return 2
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    d = design.Design.from_dict(plan["design"])
+    page_uuid = canvas.resolve_page(args.page or (plan.get("page") or {}).get("uuid") or "")
+    payload = _do_reconcile(d, page_uuid)
+    label = args.page or (plan.get("page") or {}).get("label") or page_uuid
+    payload["page"] = {"uuid": page_uuid, "label": label}
+    payload["playbook"] = {"path": plan.get("playbook"), "summary": None}
+    payload["applied"] = False
+
+    if args.report:
+        outdir = Path(args.out or "out") / "layout" / args.report
+        outdir.mkdir(parents=True, exist_ok=True)
+        extras = {"layout": payload}
+        r = report.design_report(_plan_result_summary(plan), extras)
+        jp, mp = report.write(r, str(outdir), args.report)
+        payload["artifacts"] = {"report_json": jp, "report_md": mp}
+
+    if args.json:
+        _dump(payload)
+    else:
+        _print_reconcile(payload, page_uuid)
+    return 0 if payload["verdict"] == "match" else 2
+
+
+def _cond_text(rec) -> str:
     c = rec.conditions or {}
     keys = ("package", "dielectric", "voltage_rating", "color", "vr", "if",
             "impedance", "frequency")
@@ -544,7 +818,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, help_text in (("solve", "给定指标反解元件值"),
                             ("simulate", "AC 扫频 + 容差包络 + Monte Carlo"),
-                            ("xcheck", "解析法 vs ngspice 对拍（阶段 2）")):
+                            ("xcheck", "解析法 vs ngspice 对拍（阶段 2）"),
+                            ("layout", "落图：设计网表 → playbook（--apply 才写画布）")):
         s = sub.add_parser(name, help=help_text)
         s.add_argument("--topo", required=True, choices=sorted(REGISTRY))
         s.add_argument("--json", action="store_true")
@@ -590,7 +865,17 @@ def build_parser() -> argparse.ArgumentParser:
                            help="串联 ESL（如 10u），用于观察振铃/过冲；0 表示理想一阶")
             s.add_argument("--no-tran", action="store_true", help="跳过瞬态对拍")
             s.add_argument("--no-png", action="store_true")
-        funcs = {"solve": cmd_solve, "simulate": cmd_simulate, "xcheck": cmd_xcheck}
+        if name == "layout":
+            s.add_argument("--page", required=True,
+                           help="目标原理图页（uuid 或页名）；落图只写这一页")
+            s.add_argument("--apply", action="store_true",
+                           help="真的写画布（默认只生成计划与 playbook）")
+            s.add_argument("--origin", default="200,300",
+                           help="落图网格原点，形如 200,300")
+            s.add_argument("--dx", type=float, default=120.0,
+                           help="器件间距（图纸单位）")
+        funcs = {"solve": cmd_solve, "simulate": cmd_simulate,
+                 "xcheck": cmd_xcheck, "layout": cmd_layout}
         s.set_defaults(func=funcs[name])
 
     pr = sub.add_parser("params", help="参数表：列表/详情/审计/偏压")
@@ -608,6 +893,14 @@ def build_parser() -> argparse.ArgumentParser:
     pb.add_argument("lcsc")
     pb.add_argument("--voltage", type=float, required=True)
     pr.set_defaults(func=cmd_params)
+
+    rc = sub.add_parser("reconcile", help="落图对账：画布回读 vs 设计网表（阶段 3）")
+    rc.add_argument("--plan", required=True, help="layout 生成的 plan.json")
+    rc.add_argument("--page", default=None, help="覆盖计划里的页面（uuid 或页名）")
+    rc.add_argument("--json", action="store_true")
+    rc.add_argument("--out", default="out")
+    rc.add_argument("--report", default=None)
+    rc.set_defaults(func=cmd_reconcile)
 
     sv = sub.add_parser("serve", help="本地 HTTP 服务")
     sv.add_argument("--host", default="127.0.0.1")
@@ -634,6 +927,18 @@ def main(argv: list[str] | None = None) -> int:
     except KeyError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
+    except design.DesignError as exc:
+        print(f"✗ 落图设计不成立: {exc}", file=sys.stderr)
+        return 2
+    except canvas.CanvasMissing as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 3
+    except canvas.CanvasUnavailable as exc:
+        print(f"✗ 画布操作失败: {exc}", file=sys.stderr)
+        return 3
+    except canvas.StaleRead as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

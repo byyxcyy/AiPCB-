@@ -81,5 +81,5 @@
     "高阻节点易受干扰"
   ],
   "maturity": "golden",
-  "maturity_note": "解析 + ngspice AC/瞬态对拍通过"
+  "maturity_note": "解析 + ngspice AC/瞬态对拍（9 条判据）+ 落图对账（8 条判据）通过"
 }

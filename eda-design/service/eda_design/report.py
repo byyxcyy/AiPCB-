@@ -126,6 +126,61 @@ def _spice_md(s: dict) -> list[str]:
     return lines
 
 
+def _layout_md(lay: dict) -> list[str]:
+    """落图对账一节：图上实际是什么，与设计网表逐条比完的结论。"""
+    lines = ["## 落图对账（画布 vs 设计网表）", ""]
+    page = lay.get("page") or {}
+    lines.append(f"- 页面: {page.get('label') or '?'}（`{page.get('uuid', '?')}`）")
+    d = lay.get("design") or {}
+    parts = d.get("parts") or []
+    if parts:
+        lines.append("- 设计网表: " + "，".join(
+            f"{p['ref']} = {p['display']}（{p.get('lcsc') or '无料号'}）" for p in parts))
+    ext = d.get("externals") or []
+    if ext:
+        lines.append("- 板外边界（进 deck，**不落图**）: " + "，".join(
+            f"{e['role']}={e.get('display') or e['value']}" for e in ext))
+    nets = d.get("nets") or []
+    if nets:
+        lines.append("- 网络: " + "，".join(
+            f"{n['name']}（{n.get('kindLabel') or n['kind']}）" for n in nets))
+    notes = d.get("notes") or []
+    for n in notes:
+        lines.append(f"- 注：{n}")
+
+    canvas = lay.get("canvas") or {}
+    if canvas.get("parts"):
+        lines += ["", "画布上实际是：", ""]
+        lines += ["| 位号 | LCSC | Value |", "|---|---|---|"]
+        for ref, v in canvas["parts"].items():
+            lines.append(f"| {ref} | {v.get('lcsc') or '—'} | {v.get('value') or '—'} |")
+
+    crit = lay.get("criteria") or []
+    if crit:
+        lines += ["", "| 判据 | 实测 | 要求 | 结果 |", "|---|---|---|---|"]
+        for c in crit:
+            mark = "✅" if c.get("pass") else "❌"
+            lines.append(f"| {c['name']} | {c['value']} | {c['limit']} | {mark} |")
+    diff = lay.get("diff") or []
+    if diff:
+        lines += ["", "差异："]
+        for line in diff:
+            lines.append(f"- {line}")
+    adv = lay.get("advisories") or []
+    if adv:
+        lines.append("")
+        lines.append("版式提示（不影响电气对账）：" + "，".join(adv))
+        lines.append("")
+        lines.append("> 连接方式是网络标签/端口（电气等价），不是逐条导线；"
+                     "导线级版式优化属阶段 4，不在本节判据内。")
+    lines.append("")
+    v = lay.get("verdict", "?")
+    lines.append(f"**结论: {v}**"
+                 + ("（画布与设计网表一致）" if v == "match"
+                    else "（存在差异，见上表；不自动「修正」成看起来对的样子）"))
+    return lines
+
+
 def to_markdown(report: dict) -> str:
     r = report["result"]
     meta = (report.get("extras") or {}).get("topology_meta") or {}
@@ -158,6 +213,10 @@ def to_markdown(report: dict) -> str:
     spice = (report.get("extras") or {}).get("spice")
     if spice:
         lines.extend(_spice_md(spice))
+        lines.append("")
+    layout = (report.get("extras") or {}).get("layout")
+    if layout:
+        lines.extend(_layout_md(layout))
         lines.append("")
     validity = meta.get("validity") or {}
     if validity:

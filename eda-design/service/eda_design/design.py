@@ -1,0 +1,272 @@
+"""设计网表（Design Netlist）：计算层与执行层之间「唯一契约」的第二半。
+
+阶段 3 之前，求解结果只有一种去向：生成 SPICE deck。现在它有第二种去向：
+落到画布上。两者必须是**同一份数据**的两个视图，否则「仿真通过」证明不了
+「画布正确」。
+
+这里把拓扑拆成三类东西，边界写死在数据结构里：
+
+====================  ================================================
+board parts           要落图的器件（有 LCSC、有库 identiy、有位号）
+external elements     板外边界：源阻抗 Rs、负载 Rl、激励源 Vin
+                      它们进 deck，但不进画布——必须显式声明，不能偷偷丢
+nets                  网络及其类型（电源 / 地 / 端口 / 本地信号）
+====================  ================================================
+
+``assert_deck_matches`` 把「要落的」与「仿的」逐项对齐：同一个 role 在
+设计和 deck 里必须是同一个数值。这样「落图不算数，仿真算数」的口子被堵死。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .units import fmt
+
+# 网络类型 → easyeda 连接器认的 flag kind。
+# 决定画布上出现的是电源符号、地符号、端口还是网络标签。
+NET_FLAG_KIND = {
+    "power": "power",
+    "ground": "ground",
+    "port_in": "net_port_in",
+    "port_out": "net_port_out",
+    "local": "net_label",
+}
+
+# 网络类型 → 显示名（报告/CLI 用中文，避免把 net_port_in 漏给用户）
+NET_KIND_LABEL = {
+    "power": "电源",
+    "ground": "地",
+    "port_in": "输入端口",
+    "port_out": "输出端口",
+    "local": "本地信号",
+}
+
+
+class DesignError(ValueError):
+    """设计网表无法成立（缺料号、缺库身份、位号冲突…），不做静默降级。"""
+
+
+@dataclass(frozen=True)
+class Part:
+    """一个要落图的器件。"""
+
+    ref: str                 # 位号：R1 / C1（已避让项目内其它页）
+    role: str                # 模型元素名：R / C / R1 / R2
+    kind: str                # resistor / capacitor
+    value: float             # 基本单位数值（Ω / F），与 deck 用的是同一个数
+    display: str             # 与人/与库一致的写法（1kΩ、100nF）
+    pins: tuple[str, ...]    # 该符号的引脚号，按符号定义
+    lcsc: str | None = None
+    mpn: str | None = None
+    lib_uuid: str | None = None      # device library uuid（sch place --lib）
+    device_uuid: str | None = None   # device uuid（sch place --uuid）
+
+    @property
+    def placeable(self) -> bool:
+        return bool(self.lcsc and self.lib_uuid and self.device_uuid)
+
+    def to_dict(self) -> dict:
+        return {
+            "ref": self.ref, "role": self.role, "kind": self.kind,
+            "value": self.value, "display": self.display,
+            "pins": list(self.pins),
+            "lcsc": self.lcsc, "mpn": self.mpn,
+            "device": {"libraryUuid": self.lib_uuid, "uuid": self.device_uuid},
+        }
+
+
+@dataclass(frozen=True)
+class External:
+    """板外边界元素：进 deck，不进画布。"""
+
+    role: str            # deck 里的元件名：Rs / Rl / Vin
+    value: float
+    unit: str
+    note: str
+
+    @property
+    def display(self) -> str:
+        return fmt(self.value, self.unit)
+
+    def to_dict(self) -> dict:
+        return {"role": self.role, "value": self.value, "unit": self.unit,
+                "display": self.display, "note": self.note}
+
+
+@dataclass(frozen=True)
+class Net:
+    """一条网络：名字 + 类型 + 挂在上面的引脚（``REF.PIN``）。"""
+
+    name: str
+    kind: str
+    pins: tuple[str, ...]
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "kind": self.kind,
+                "kindLabel": NET_KIND_LABEL[self.kind], "pins": list(self.pins)}
+
+
+@dataclass
+class Design:
+    topology: str
+    parts: list[Part]
+    externals: list[External]
+    nets: list[Net]
+    notes: list[str] = field(default_factory=list)
+
+    # ---- 查询 ----
+    @property
+    def board_refs(self) -> list[str]:
+        return [p.ref for p in self.parts]
+
+    def pin_net(self, ref: str, pin: str) -> str | None:
+        key = f"{ref}.{pin}"
+        for n in self.nets:
+            if key in n.pins:
+                return n.name
+        return None
+
+    def net_by_name(self, name: str) -> Net | None:
+        return next((n for n in self.nets if n.name == name), None)
+
+    def part(self, ref: str) -> Part | None:
+        return next((p for p in self.parts if p.ref == ref), None)
+
+    def all_pins(self) -> list[str]:
+        return [f"{p.ref}.{pin}" for p in self.parts for pin in p.pins]
+
+    # ---- 导出 ----
+    def to_dict(self) -> dict:
+        return {
+            "schemaVersion": 1,
+            "topology": self.topology,
+            "parts": [p.to_dict() for p in self.parts],
+            "externals": [e.to_dict() for e in self.externals],
+            "nets": [n.to_dict() for n in self.nets],
+            "notes": list(self.notes),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Design":
+        parts = [Part(
+            ref=p["ref"], role=p["role"], kind=p["kind"], value=float(p["value"]),
+            display=p["display"], pins=tuple(p["pins"]),
+            lcsc=p.get("lcsc"), mpn=p.get("mpn"),
+            lib_uuid=(p.get("device") or {}).get("libraryUuid"),
+            device_uuid=(p.get("device") or {}).get("uuid"),
+        ) for p in data["parts"]]
+        ext = [External(role=e["role"], value=float(e["value"]),
+                        unit=e["unit"], note=e["note"])
+               for e in data.get("externals") or []]
+        nets = [Net(name=n["name"], kind=n["kind"], pins=tuple(n["pins"]))
+                for n in data["nets"]]
+        return cls(topology=data["topology"], parts=parts, externals=ext,
+                   nets=nets, notes=list(data.get("notes") or []))
+
+    # ---- 判据：要落的 ≡ 仿的 ----
+    def assert_deck_matches(self, deck_values: dict[str, float],
+                            rel: float = 1e-9) -> list[str]:
+        """板内器件与板外边界，都必须在 deck 里是同一个数。
+
+        ``deck_values`` 是 ``netlist.Deck.values``（键为 deck 元件名）。
+        返回问题列表（空 = 一致的数值来源）。
+        """
+        want: dict[str, float] = {}
+        for p in self.parts:
+            want[p.role] = p.value
+        for e in self.externals:
+            want[e.role] = e.value
+        problems: list[str] = []
+        for role, value in want.items():
+            if role not in deck_values:
+                problems.append(f"deck 缺少设计元素 {role}（设计值 {value:g}）")
+                continue
+            got = deck_values[role]
+            if abs(got - value) > rel * max(abs(value), 1e-30):
+                problems.append(
+                    f"deck {role}={got!r} 与设计（落图）{value!r} 不同源")
+        for role in deck_values:
+            if role not in want:
+                problems.append(f"deck 多出设计里没有的元素 {role}")
+        return problems
+
+    def assert_placeable(self) -> list[Part]:
+        """所有板内器件都必须能落图（料号 + 库身份齐全）。"""
+        bad = [p for p in self.parts if not p.placeable]
+        if bad:
+            detail = "、".join(
+                f"{p.ref}（{p.role}，{p.display}）缺 "
+                + ("LCSC" if not p.lcsc else "库身份") for p in bad)
+            raise DesignError(
+                f"无法落图：{detail}。落图要求器件绑定真实料号（--r-part/--c-part），"
+                "否则画布上没有可放置的符号；不能用相似器件顶替")
+        return self.parts
+
+
+# --------------------------------------------------------------------------
+# 拓扑 → 设计网表
+# --------------------------------------------------------------------------
+
+def _pin_names(count: int) -> tuple[str, ...]:
+    """两脚无源符号的引脚号就是 1/2（符号定义如此，回读时再核对）。"""
+    return tuple(str(i + 1) for i in range(count))
+
+
+def rc_lpf_design(result: dict, *,
+                  refs: dict[str, str] | None = None,
+                  part_meta: dict[str, dict] | None = None,
+                  notes: list[str] | None = None) -> Design:
+    """RC 低通 → 设计网表。
+
+    模型（与 ``topologies/rc_lpf.py`` 逐项对应）::
+
+        SRC --[Rs]-- IN --[R]-- OUT --[Rl]-- GND
+                                  |
+                                 [C]
+                                  |
+                                 GND
+
+    落在画布上的只有 R 与 C；Rs 是源阻抗、Rl 是负载，属于板外边界。
+    它们照样进 deck（否则 fc 与增益算的不是这块板），但**不落图**，
+    并在报告里作为「外部条件」列出——不能既不算也不说。
+    """
+    refs = refs or {}
+    part_meta = part_meta or {}
+    R, C = float(result["R"]), float(result["C"])
+    rs = float(result.get("rs_ohm") or 0.0)
+    rl = result.get("rl_ohm")
+    rl = float("inf") if rl is None else float(rl)
+
+    r_ref = refs.get("R", "R1")
+    c_ref = refs.get("C", "C1")
+    r_meta = part_meta.get("R") or {}
+    c_meta = part_meta.get("C") or {}
+
+    def _part(ref: str, role: str, kind: str, value: float, display: str,
+              meta: dict) -> Part:
+        return Part(ref=ref, role=role, kind=kind, value=value,
+                    display=display, pins=_pin_names(2),
+                    lcsc=meta.get("lcsc"), mpn=meta.get("mpn"),
+                    lib_uuid=meta.get("libraryUuid"),
+                    device_uuid=meta.get("uuid"))
+
+    parts = [
+        _part(r_ref, "R", "resistor", R, r_meta.get("value") or result.get("R_human", ""),
+              r_meta),
+        _part(c_ref, "C", "capacitor", C, c_meta.get("value") or result.get("C_human", ""),
+              c_meta),
+    ]
+
+    externals = [
+        External("Rs", rs, "Ω", "源阻抗：板外，进 deck 不落图"),
+    ]
+    if rl != float("inf"):
+        externals.append(External("Rl", rl, "Ω", "负载阻抗：板外，进 deck 不落图"))
+
+    nets = [
+        Net("IN", "port_in", (f"{r_ref}.1",)),
+        Net("OUT", "port_out", (f"{r_ref}.2", f"{c_ref}.1")),
+        Net("GND", "ground", (f"{c_ref}.2",)),
+    ]
+    return Design("rc_lpf", parts, externals, nets, list(notes or []))
