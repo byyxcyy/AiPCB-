@@ -20,6 +20,7 @@
 | `easyeda sch place` | 按 device uuid 放器件；`--designator` 原子定位号 |
 | `easyeda sch connect` / `disconnect` | 引脚 → 桩线 + netflag/netport；带 `geometryGuard` |
 | `easyeda lib by-lcsc` | LCSC → (libraryUuid, deviceUuid, 库里的值写法) |
+| `easyeda lib datasheet --lcsc` | 取该器件手册 PDF 的**按页文本**（页码/页码区间/正则检索）；v0.14 起是 LDO 参数的来源 |
 | `easyeda sch export-image` | 按图元渲染 PNG/SVG/PDF（不依赖视口，可截图存档） |
 | `easyeda sch netlist --type spice` | ⚠️ 实测当前宿主（EasyEDA 4.1.128 / connector 1.25.2）对 spice/kicad/protel 都返回 `Netlist export returned no file`；默认 `.enet` 可用 |
 | `easyeda sch connectivity --page` | 官方连接 IR（器件/引脚/网络，页级）；v0.6 起用它生成 SPICE deck |
@@ -98,6 +99,29 @@
 
 实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）；
 `.eext` 为 23019 字节，sha256 `bf6616de…`（v0.13.0，见实施记录；发布物在 `trace/releases/`）。
+
+## 5.5 LDO 数据从哪来（v0.14）
+
+LDO 的压差/热阻/ESR 窗口不在 EasyEDA 器件库的结构化字段里，得读手册：
+
+```
+easyeda lib by-lcsc  --lcsc C2867572          # 确认器件身份（libraryUuid/deviceUuid）
+easyeda lib datasheet --lcsc C2867572         # 页码索引（第一页/摘要）
+easyeda lib datasheet --lcsc C2867572 --pages 5-6   # 推荐工作条件、热阻、电气特性
+```
+
+连接器给的是**按页提取的文本**，多栏表格会被打散（一行的数字可能跑到另一段）。
+需要精确表格时，对缓存 PDF 跑一次 `pdftotext -f 5 -l 6 -layout`：
+同一页能还原成 `RθJA … 77.7` 与 `VDO … 0.9 / 1.4` 这种可引用的行。
+PDF 缓存在 `~/.easyeda-agent/datasheets/<LCSC>.pdf`，它的 sha256 写进芯片库条目，
+方便以后核对"读的是不是同一份文档"。
+
+两个现场发现的坑：
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| 器件记录挂错手册 | `C7068840 TLV1117-33CDCYRG3` 的 datasheet 链接指向 **TLV767** 的 PDF（首行型号不一致） | 用首页型号核对 MPN，不一致就不入库；不做"型号差不多"的推断 |
+| 器件有记录但没有符号 | 两颗 LDO 的 `symbolName` 为空，`symbolUuid` 拿不到 | v0.14 不落图；`ldos.json` 里 `symbolUuid` 留空并在报告里点名，等回读后再补（ADR-026 的同一原则） |
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 

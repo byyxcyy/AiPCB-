@@ -14,6 +14,7 @@ LED/二极管/TVS 用极限值（max/typ）而不是 ±%，它们的 tolerance �
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -110,6 +111,10 @@ class ParamRecord:
     dc_bias_status: str | None = None
     dc_bias_note: str | None = None
     dc_bias_meta: dict = field(default_factory=dict)
+    esr: list | None = None
+    esr_status: str | None = None
+    esr_note: str | None = None
+    esr_meta: dict = field(default_factory=dict)
     source: str | None = None
     datasheet: dict = field(default_factory=dict)
     verified: str | None = None
@@ -267,6 +272,71 @@ class ParamRecord:
         out["temperature_ok"] = True
         return out
 
+    # ---- ESR(f) 曲线（LDO 稳定性用） ----
+    @property
+    def has_esr(self) -> bool:
+        return bool(self.esr)
+
+    @property
+    def esr_range(self) -> tuple[float, float] | None:
+        if not self.esr:
+            return None
+        pts = sorted((float(f), float(r)) for f, r in self.esr)
+        return pts[0][0], pts[-1][0]
+
+    def esr_conditions(self) -> str:
+        meta = self.esr_meta or {}
+        c = meta.get("conditions") or {}
+        if not c:
+            return "条件未知"
+        parts = []
+        if c.get("temperature_c") is not None:
+            parts.append(f"{float(c['temperature_c']):g}℃")
+        if c.get("dc_bias_v") is not None:
+            parts.append(f"{float(c['dc_bias_v']):g}Vdc")
+        if c.get("ac_level_vrms") is not None:
+            parts.append(f"{float(c['ac_level_vrms']):g}Vrms")
+        return " / ".join(parts) if parts else "条件未知"
+
+    def esr_at(self, frequency_hz: float) -> tuple[float | None, str]:
+        """给定频率返回 ESR(Ω)；缺曲线/超范围返回 None 与原因（不默认外推）。
+
+        插值用对数-对数：ESR 与频率在双对数坐标下近似分段线性，
+        比线性插值更接近厂商曲线的形状。
+        """
+        if self.kind != "capacitor":
+            return None, "非电容，无 ESR 语义"
+        if not self.esr:
+            return None, f"ESR 曲线未采集（{self.esr_status or 'unknown'}）"
+        pts = sorted((float(f), float(r)) for f, r in self.esr)
+        if frequency_hz <= 0:
+            return None, f"频率必须为正（{frequency_hz:g}Hz）"
+        if frequency_hz < pts[0][0] or frequency_hz > pts[-1][0]:
+            return None, (f"频率 {frequency_hz:g}Hz 超出 ESR 曲线范围 "
+                          f"[{pts[0][0]:g}, {pts[-1][0]:g}]Hz")
+        for (f0, r0), (f1, r1) in zip(pts, pts[1:]):
+            if f0 <= frequency_hz <= f1:
+                if f1 == f0:
+                    return r0, "ok"
+                t = ((math.log(frequency_hz) - math.log(f0))
+                     / (math.log(f1) - math.log(f0)))
+                return math.exp(math.log(r0) + (math.log(r1) - math.log(r0)) * t), "ok"
+        return None, "插值失败"
+
+    def esr_band(self, lo_hz: float, hi_hz: float) -> dict | None:
+        """在 [lo, hi] 内找 ESR 最小/最大点（用曲线原始点，不插值找极值）。"""
+        if not self.esr:
+            return None
+        pts = sorted((float(f), float(r)) for f, r in self.esr)
+        inside = [(f, r) for f, r in pts if lo_hz <= f <= hi_hz]
+        if not inside:
+            return None
+        fmin, rmin = min(inside, key=lambda p: p[1])
+        fmax, rmax = max(inside, key=lambda p: p[1])
+        return {"lo_hz": lo_hz, "hi_hz": hi_hz, "n": len(inside),
+                "min_ohm": rmin, "min_at_hz": fmin,
+                "max_ohm": rmax, "max_at_hz": fmax}
+
     # ---- 溯源 ----
     def provenance(self, role: str | None = None) -> dict:
         ds = self.datasheet or {}
@@ -293,6 +363,13 @@ class ParamRecord:
             "dc_bias_range": self.dc_bias_range,
             "dc_bias_conditions": (self.dc_bias_conditions() if self.has_dc_bias else None),
             "dc_bias_meta": self.dc_bias_meta or None,
+            "has_esr": self.has_esr,
+            "esr_status": self.esr_status,
+            "esr_note": self.esr_note,
+            "esr_range": self.esr_range,
+            "esr_conditions": (self.esr_conditions() if self.has_esr else None),
+            "esr_at_100k_ohm": (self.esr_at(1e5)[0] if self.has_esr else None),
+            "esr_meta": self.esr_meta or None,
         }
         if role:
             d["role"] = role
@@ -304,6 +381,8 @@ class ParamRecord:
             "specs": self.specs,
             "dc_bias": self.dc_bias,
             "dc_bias_status": self.dc_bias_status,
+            "esr": self.esr,
+            "esr_status": self.esr_status,
             "known": self.known,
             "tolerance_applies": self.tolerance_applies,
         })
@@ -378,6 +457,8 @@ class ParamTable:
                             f"{rec.lcsc}: value={rec.value!r} 与 specs.{key}={spec_val} 不一致")
             if rec.dc_bias:
                 self._validate_curve(rec)
+            if rec.esr:
+                self._validate_esr(rec)
 
     def _validate_curve(self, rec: ParamRecord) -> None:
         """曲线必须是"可追溯的曲线"：有来源、有条件、坐标自洽。
@@ -411,6 +492,43 @@ class ParamTable:
         sha = str(meta.get("curve_sha256") or "")
         if len(sha) != 64:
             self.errors.append(f"{name}: 有曲线但缺 dc_bias_meta.curve_sha256（无法判断数据是否漂移）")
+
+    def _validate_esr(self, rec: ParamRecord) -> None:
+        """ESR(f) 曲线：坐标自洽 + 可追溯，且不能拿 DC bias 的曲线冒充。
+
+        与 dc_bias 的区别：ESR 在自谐振点两侧先降后升，**不能**要求单调；
+        但必须有来源、有条件、有指纹，否则 LDO 的窗口判定就成了"看起来差不多"。
+        """
+        name = rec.lcsc
+        try:
+            pts = [[float(f), float(r)] for f, r in rec.esr]
+        except (TypeError, ValueError):
+            self.errors.append(f"{name}: esr 必须是 [[Hz, ohm], ...]")
+            return
+        if len(pts) < 2:
+            self.errors.append(f"{name}: esr 至少 2 个点（否则等于一个假设）")
+            return
+        if any(f <= 0 for f, _ in pts):
+            self.errors.append(f"{name}: esr 频率必须为正")
+        if any(b <= a for a, b in zip([f for f, _ in pts], [f for f, _ in pts][1:])):
+            self.errors.append(f"{name}: esr 频率必须严格递增")
+        if any(r <= 0 for _, r in pts):
+            self.errors.append(f"{name}: esr 的电阻必须为正")
+        if any(r > 1e6 for _, r in pts):
+            self.errors.append(f"{name}: esr 出现 >1MΩ 的点，疑似量纲错误（应为 Ω）")
+        span = pts[-1][0] / pts[0][0]
+        if span < 10:
+            self.errors.append(f"{name}: esr 频率跨度只有 {span:.1f}×，不能覆盖 LDO 频段")
+        meta = rec.esr_meta or {}
+        if not meta.get("source_url"):
+            self.errors.append(f"{name}: 有 ESR 曲线但缺 esr_meta.source_url（不可追溯）")
+        if not (meta.get("conditions") or {}):
+            self.errors.append(f"{name}: 有 ESR 曲线但缺 esr_meta.conditions（条件不可比）")
+        if not meta.get("fetched_at"):
+            self.errors.append(f"{name}: 有 ESR 曲线但缺 esr_meta.fetched_at")
+        sha = str(meta.get("curve_sha256") or "")
+        if len(sha) != 64:
+            self.errors.append(f"{name}: 有 ESR 曲线但缺 esr_meta.curve_sha256（无法判断漂移）")
 
     # ---- 查询 ----
     def get(self, lcsc: str) -> ParamRecord | None:
@@ -485,6 +603,7 @@ class ParamTable:
             "with_source": sum(1 for r in recs if r.has_source),
             "with_datasheet_pages": sum(1 for r in recs if r.has_datasheet_pages),
             "with_dc_bias": sum(1 for r in recs if r.has_dc_bias),
+            "with_esr": sum(1 for r in recs if r.has_esr),
             "with_distribution": sum(1 for r in recs if r.distribution),
             "capacitors": sum(1 for r in recs if r.kind == "capacitor"),
             "by_kind": kinds,
@@ -523,6 +642,15 @@ class ParamTable:
                 if rated is not None and hi + 1e-9 < rated:
                     warn.append(f"{r.lcsc}（{r.value}）: 偏压曲线只到 {hi:g}V，"
                                 f"额定 {rated:g}V，以上不可评估")
+            if r.kind == "capacitor":
+                if not r.esr:
+                    extra = f"；{r.esr_note}" if r.esr_note else ""
+                    warn.append(f"{r.lcsc}（{r.value}）: 缺 ESR 曲线，LDO 稳定性不可评估{extra}")
+                else:
+                    rng = r.esr_range or (0.0, 0.0)
+                    if rng[0] > 1e5:
+                        warn.append(f"{r.lcsc}（{r.value}）: ESR 曲线从 {rng[0]:.3g}Hz 起，"
+                                    "100kHz 处的 ESR 不可评估")
         return {
             "ok": not hard,
             "known_threshold": known_threshold,

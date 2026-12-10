@@ -12,7 +12,7 @@
 `./bin/eda-design` 保留了一个 shim（打印提示后转给 `./bin/trace`，v1.0 移除）。
 扩展 uuid 不变，所以升级是替换同一个菜单项。
 
-## 现在的形态（v0.13，可跑）
+## 现在的形态（v0.14，可跑）
 
 ```
 trace/
@@ -22,18 +22,21 @@ trace/
 ├─ releases/                 随仓库发布的扩展包 + SHA256SUMS（clone 下来就能装）
 ├─ tools/fetch_ngspice.sh    解包 ngspice 到 .tools/（不需要 root）
 ├─ tools/fetch_dc_bias.py    取厂商 DC bias 曲线 → 参数表（规格核对 + 双源比对 + 坐标校验）
+├─ tools/fetch_esr.py        取厂商 ESR(f) 曲线（|Z|_R 的 R 曲线）→ 参数表（同一套核对）
 ├─ tools/verify_params.py    参数表与 EasyEDA 库记录逐项核对
 ├─ tools/panel_smoke.js      面板渲染冒烟（Node + 最小 DOM 垫片，无浏览器）
 ├─ data/
 │  ├─ topologies/*.json      拓扑契约：端口/变量/模型/有效域/已知问题/成熟度
-│  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线
-│  └─ chips/opamps.json      芯片库：运放的库身份 / 角色→引脚号映射 / 库规格 / 来源
+│  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线 + ESR 曲线
+│  ├─ chips/opamps.json      芯片库：运放的库身份 / 角色→引脚号映射 / 库规格 / 来源
+│  └─ chips/ldos.json        芯片库：LDO 的压差/θJA/ESR 窗口（带页码与条件）
 ├─ service/tracelab/
 │  ├─ units.py               1k / 4k7 / 100n / 2.2u 解析与格式化
 │  ├─ series.py              E12/E24/E96 取整与候选枚举
 │  ├─ params.py              参数表：校验、溯源、条件可比、容差分布、偏压曲线、审计
-│  ├─ chips.py               芯片库：运放引脚映射与库规格（requirements 自动核对）
-│  ├─ topologies/            每个拓扑一个求解器（纯函数）
+│  ├─ chips.py               芯片库：运放引脚映射/库规格 + LDO 压差/热阻/窗口
+│  ├─ ldo.py                 LDO 编排：芯片库 + 参数表（ESR/偏压）→ 判定
+│  ├─ topologies/            每个拓扑一个求解器/判定器（纯函数；ldo_stability 只吃数值）
 │  ├─ simulate.py            AC 扫频 + 容差包络 + Monte Carlo（分布取自参数表）+ PNG
 │  ├─ netlist.py             模型 deck（求解结果 → SPICE）+ 画布 deck（connectivity → SPICE）
 │  ├─ spice.py               ngspice 定位/批处理/ASCII rawfile 解析
@@ -50,7 +53,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（274 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（315 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -83,6 +86,14 @@ bin/trace solve --topo rc_lpf --fc 1k --rs 100 --rl 1M --r-part C21190
 bin/trace simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M \
   --r-part C21190 --c-part C14663 --mc 300 --report bom_check
 
+# LDO 稳定性（v0.14）：压差 / 结温 / 有效容值 / ESR 窗口（手册窗口，不反推相位裕度）
+bin/trace solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 \
+  --cout-part C15850          # TLV76733：6.4mΩ 落在 2–500mΩ 内；Tj=91.1℃
+bin/trace solve --topo ldo_stability --part C2891839 --vin 5 --iout 0.2 --ta 25 \
+  --cout-part C15850          # AMS1117：该厂商手册无 ESR 章节 → 稳定性不可评估
+bin/trace params esr C15850 --freq 100k      # 6.407mΩ（300 点曲线，双源一致）
+python3 tools/fetch_esr.py --verify          # 重取 ESR 并比指纹，漂移即非零退出
+
 # 参数表：列表 / 单条溯源 / 覆盖率审计 / 偏压保持率
 bin/trace params list --unknown
 bin/trace params show C21190
@@ -111,7 +122,7 @@ curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
 # 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
-bin/trace eext                        # dist/trace-panel-0.13.0.eext + sha256
+bin/trace eext                        # dist/trace-panel-0.14.0.eext + sha256
 ./tools/make_release.sh               # 构建并复制到 releases/（含 SHA256SUMS）
 #   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
 #   之后：高级 → trace → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
@@ -177,6 +188,23 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | Sallen-Key 源阻抗 `Rs > R/20` | `warn`：按 Rs≈0 设计，实际 f0/Q 用含 Rs 的闭式解重算 |
 | Sallen-Key 最接近解仍 fc>15% 或 Q>50% | `infeasible` + 报出最接近的一组，不给 warn 放行 |
 | requirements 缺输出幅度 | 标"未评估"（不按 1 V 猜）；候选运放缺规格 → `incomplete` |
+| LDO 压差不足 / 结温超限 / 有效容值不足 | `infeasible` + 计算式与手册条件 |
+| LDO 结温 > 0.8·Tj_max | `warn`（20% 降额是工程线） |
+| LDO ESR 超出手册窗口 | `infeasible`（低 ESR 与高 ESR 各有一种失效机理） |
+| LDO 手册没有 ESR 窗口 / ESR 曲线不覆盖判定频点 | 标"不可评估"，不当作通过（ADR-030） |
+| LDO 在 10k–10M 内 ESR 越过窗口 | `warn`：手册未给测试频率，结论取决于 `--esr-freq` |
+
+## LDO 稳定性怎么判（v0.14）
+
+- **只判手册窗口**：TLV767 p.5 给 COUT 1–220µF、ESR 2–500mΩ；工具不反推相位裕度
+  （手册不给 A0/极点，编一组参数算 45° 等于编数据，ADR-030）。
+- **ESR 频点必须显式**：手册通常不给测试频率，`--esr-freq` 默认 100kHz 并在报告里
+  标成"工程假设"；同时扫描 10k–10M 做敏感度提示。22µF 在 494kHz 只剩 2.03mΩ，
+  而窗口下限是 2mΩ——频点会改变结论。
+- **没有窗口就不可评估**：AMS1117（永裕泰）手册没有 ESR 章节，判"不可评估"并写明原因；
+  不借用别家/别封装的"0.1–0.5Ω"。
+- **还没有落图/面板**：`ldos.json` 的 `symbolUuid` 为空（库记录无符号），
+  3 脚网络与引脚映射没回读；`layout`/`deck` 对 LDO 明确拒绝。
 
 ## 与 EDA 的接线（v0.6：两条 deck 路径）
 

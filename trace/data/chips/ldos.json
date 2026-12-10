@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "note": "LDO 芯片库（厂商相关）：拓扑只定义判据，具体器件的压差/热阻/ESR 窗口必须能在手册里指出页码与条件。缺哪组数据就标哪组不可评估，不拿别的厂商/别的封装的数字顶上（ADR-002/ADR-030）。",
+  "chips": [
+    {
+      "lcsc": "C2867572",
+      "mpn": "TLV76733DRVT",
+      "manufacturer": "TI(德州仪器)",
+      "kind": "ldo",
+      "package": "WSON-6 (DRV)",
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+      "symbolUuid": "",
+      "vout_v": 3.3,
+      "vout_tol_frac": 0.01,
+      "vin_min_v": 2.5,
+      "vin_max_v": 16.0,
+      "iout_max_a": 1.0,
+      "iq_a": 6e-05,
+      "iq_max_a": 9.5e-05,
+      "dropout_points": [
+        [
+          1.0,
+          1.4
+        ]
+      ],
+      "dropout_condition": "最大值（max 列）：DRV/WSON-6，VIN≥3V，IOUT=1A → 1.4V（typ 0.9V）。手册另有 800mA/2.5V≤VIN<3V 的 1.3V，但条件不同（不是 VIN≥3V），不用它当本工作点的上限；Iout<1A 时以 1.4V 作保守上限（手册没有更低电流的点）",
+      "theta_ja_c_per_w": 77.7,
+      "theta_ja_conditions": "RθJA，DRV/WSON-6 封装，JEDEC 测试板（p.6 §6.4）；铜面积/层数不同会变，不能跨板照搬",
+      "tj_max_c": 125.0,
+      "tj_min_c": -40.0,
+      "cout_min_uf": 1.0,
+      "cout_max_uf": 220.0,
+      "cout_effective_min_uf": 0.5,
+      "esr_min_ohm": 0.002,
+      "esr_max_ohm": 0.5,
+      "esr_frequency_hz": null,
+      "stability_condition": "TJ=-40..125℃；p.5 §6.3 给出 COUT 1–220µF（有效≥0.5µF）与 COUT ESR 2–500mΩ；手册未给 ESR 的测试频率与温度",
+      "stability_note": "ESR 窗口是手册推荐工作条件的一部分（p.5），不是本工具算出来的；下限 2mΩ 意味着「ESR 太低也会不稳」。手册没有说明该 ESR 在哪个频率/温度下成立，所以工具按显式 --esr-freq 取电容曲线，并在报告里写明这是假设。",
+      "source": "TLV767 数据手册 SLVSE84D（TI，2021-07 修订）p.5 §6.3 Recommended Operating Conditions；p.6 §6.4 Thermal Information、§6.5 Electrical Characteristics；器件身份来自 EasyEDA 库记录 C2867572",
+      "datasheet": {
+        "url": "https://www.ti.com/cn/lit/ds/symlink/tlv767.pdf",
+        "pages": [
+          5,
+          6
+        ],
+        "sha256": "ccee8312745bafebca8ea9180ee9642ce4d8e5bf524b54a75c4b600bc309b872"
+      },
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10"
+    },
+    {
+      "lcsc": "C2891839",
+      "mpn": "AMS1117-3.3",
+      "manufacturer": "YONGYUTAI(永裕泰)",
+      "kind": "ldo",
+      "package": "SOT-223-3L",
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "deviceUuid": "710e85d0901e4548925bb3e21a646fdd",
+      "symbolUuid": "",
+      "vout_v": 3.3,
+      "vout_tol_frac": 0.02,
+      "vin_min_v": 4.75,
+      "vin_max_v": 12.0,
+      "iout_max_a": 1.0,
+      "iq_a": 0.005,
+      "iq_max_a": 0.01,
+      "dropout_points": [
+        [
+          0.1,
+          1.2
+        ],
+        [
+          0.5,
+          1.25
+        ],
+        [
+          1.0,
+          1.3
+        ]
+      ],
+      "dropout_condition": "最大值（max 列）：SOT-223-3L，@100mA 1.20V / @500mA 1.25V / @1A 1.30V；typ 分别为 1.00/1.05/1.20V（p.3）",
+      "theta_ja_c_per_w": 120.0,
+      "theta_ja_conditions": "SOT-223-3L，无散热片（p.4）；TO252-2L 为 100℃/W，不同封装不可混用",
+      "tj_max_c": 125.0,
+      "tj_min_c": -40.0,
+      "cout_min_uf": null,
+      "cout_max_uf": null,
+      "cout_effective_min_uf": null,
+      "esr_min_ohm": null,
+      "esr_max_ohm": null,
+      "esr_frequency_hz": null,
+      "stability_condition": "",
+      "stability_note": "该厂商（永裕泰）的 5 页精简手册没有输出电容/ESR 章节，也没有稳定性曲线；因此本器件不能做 ESR 窗口判定。行业里常见的「ESR 0.1–0.5Ω」出自其他厂商的 AMS1117 手册，按 ADR-015 的同一原则不借用。",
+      "source": "AMS1117 数据手册（永裕泰 YONGYUTAI，https://atta.szlcsc.com/upload/public/pdf/source/20210901/A75ADDE6A17DEE0002F2A58A8D1F3634.pdf）p.2 极限/推荐工作条件、p.3 电气特性、p.4 热阻；器件身份来自 EasyEDA 库记录 C2891839",
+      "datasheet": {
+        "url": "https://atta.szlcsc.com/upload/public/pdf/source/20210901/A75ADDE6A17DEE0002F2A58A8D1F3634.pdf",
+        "pages": [
+          2,
+          3,
+          4
+        ],
+        "sha256": "837c50a4b704553325350b2d14aab71ce171a101640858de510bff4e43f33cbe"
+      },
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10"
+    }
+  ]
+}

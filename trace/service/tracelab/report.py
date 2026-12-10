@@ -26,8 +26,8 @@ def design_report(result: dict, extras: dict | None = None) -> dict:
 
 def _params_table_md(params: list[dict]) -> list[str]:
     lines = ["## 参数出处", "",
-             "| 位号 | LCSC | 型号 | 值 | 容差 | 偏压曲线 | 手册 | 来源 |",
-             "|---|---|---|---|---|---|---|---|"]
+             "| 位号 | LCSC | 型号 | 值 | 容差 | 偏压曲线 | ESR | 手册 | 来源 |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for p in params:
         pages = p.get("datasheet_pages") or []
         url = p.get("datasheet_url")
@@ -37,7 +37,7 @@ def _params_table_md(params: list[dict]) -> list[str]:
             page_txt = f"[PDF]({url})"
         else:
             page_txt = "—"
-        tolerance = ("不适用（芯片）" if p.get("kind") == "opamp"
+        tolerance = ("不适用（芯片）" if p.get("kind") in ("opamp", "ldo")
                      else p.get("tolerance") or "unknown（不参与容差分析）")
         bias = "—"
         if p.get("has_dc_bias") and p.get("dc_bias_range"):
@@ -45,9 +45,18 @@ def _params_table_md(params: list[dict]) -> list[str]:
             bias = f"0–{hi:g}V @{p.get('dc_bias_conditions') or '?'}"
         elif p.get("kind") == "capacitor":
             bias = "未采集"
+        esr = "—"
+        if p.get("kind") == "capacitor":
+            if p.get("has_esr") and p.get("esr_range"):
+                lo, hi = p["esr_range"]
+                at = p.get("esr_at_100k_ohm")
+                esr = (f"100k {at*1e3:.3g}mΩ" if at is not None
+                       else f"{lo:.3g}–{hi:.3g}Hz（100k 不可评估）")
+            else:
+                esr = "未采集"
         src = (p.get("source") or "—").replace("|", "\\|")
         lines.append(f"| {p.get('ref') or p.get('role') or '—'} | {p.get('lcsc')} | {p.get('mpn')} | "
-                     f"{p.get('value') or '—'} | {tolerance} | {bias} | {page_txt} | {src} |")
+                     f"{p.get('value') or '—'} | {tolerance} | {bias} | {esr} | {page_txt} | {src} |")
     return lines
 
 
@@ -318,6 +327,117 @@ def _layout_md(lay: dict) -> list[str]:
     return lines
 
 
+
+def _ldo_md(r: dict) -> list[str]:
+    """LDO 一节：工作点怎么算、和手册哪条比、哪些是假设。
+
+    这一节刻意把"器件手册值"与"工具假设"分开写：ESR 的频点、结温的 θJA
+    条件、偏压降容的曲线条件，都不能混成一句"通过"。
+    """
+    part = r.get("part") or {}
+    ds = part.get("datasheet") or {}
+    pages = ds.get("pages") or []
+    url = ds.get("url")
+    lines = ["## LDO 工作点与稳定性", ""]
+    lines.append(f"- 器件: **{part.get('mpn')}**（{part.get('lcsc')}，"
+                 f"{part.get('package')}）")
+    if url:
+        pg = f"p.{','.join(str(x) for x in pages)}" if pages else "PDF"
+        lines.append(f"- 手册: [{pg}]({url})")
+    lines.append(f"- 工作点: Vin={_g(r.get('vin_v'))} V → Vout={_g(r.get('vout_v'))} V，"
+                 f"Iout={_g(r.get('iout_a'))} A，Ta={_g(r.get('ta_c'))} ℃")
+
+    lines += ["", "| 项 | 计算 | 结果 |", "|---|---|---|"]
+    headroom = float(r["headroom_v"])
+    dropout = r.get("dropout_v")
+    if dropout is None:
+        drop_res = "— 不可评估（手册无该 Iout 的压差）"
+    else:
+        drop_res = (("✅" if headroom >= dropout else "❌")
+                    + f" 余量 {100*(headroom/dropout-1):+.1f}%")
+    lines.append(f"| 压差 | Vin−Vout = {headroom:.4g} V；手册上限 {_g(dropout)} V | {drop_res} |")
+    lines.append(f"| 功耗 | (Vin−Vout)·Iout + Vin·Iq_max = {_g(r.get('pd_w'))} W | — |")
+    tj_res = ("✅" if r["tj_c"] <= r["tj_max_c"] else "❌")
+    lines.append(f"| 结温 | Ta + Pd·θJA = {_g(r.get('ta_c'))} + "
+                 f"{_g(r.get('pd_w'))}×{_g(r.get('theta_ja_c_per_w'))} = "
+                 f"{_g(r.get('tj_c'))} ℃ | {tj_res} ≤ {_g(r.get('tj_max_c'))} ℃"
+                 f"（余量 {_g(r.get('tj_margin_c'))} ℃） |")
+    if r.get("cout_uf") is None:
+        cout_res = "— 未绑定输出电容"
+        cout_calc = "—"
+    else:
+        ceff = r.get("cout_eff_uf")
+        ceff_min = r.get("cout_effective_min_uf")
+        cout_calc = (f"{_g(r['cout_uf'])} µF → 有效 {_g(ceff)} µF"
+                     "（含偏压降容）")
+        if ceff_min is None and r.get("cout_min_uf") is None:
+            cout_res = "— 手册未给输出电容要求（不可评估）"
+        else:
+            ok = (ceff_min is None or (ceff or 0) >= ceff_min)
+            cout_res = ("✅" if ok else "❌") + (
+                f" 有效值 {_g(ceff)} µF ≥ {_g(ceff_min)} µF" if ceff_min else "")
+    lines.append(f"| 输出电容 | {cout_calc} | {cout_res} |")
+
+    win = r.get("esr_window_ohm")
+    esr = r.get("esr_ohm")
+    if win and esr is not None:
+        ok = win[0] <= esr <= win[1]
+        esr_res = (("✅" if ok else "❌")
+                   + f" 窗口 [{win[0]*1e3:g}, {win[1]*1e3:g}] mΩ")
+        esr_calc = (f"{esr*1e3:.4g} mΩ @ {_g(r.get('esr_freq_hz')/1e3)} kHz")
+    elif not win:
+        esr_res, esr_calc = "— 手册未给 ESR 窗口（不可评估）", "—"
+    else:
+        esr_res, esr_calc = "— 缺 ESR 数据（不可评估）", "—"
+    lines.append(f"| ESR | {esr_calc} | {esr_res} |")
+
+    reqs = r.get("requirements") or []
+    if reqs:
+        lines += ["", "| 要求 | 表达式 | 实测 | 要求值 | 结果 | 条件/说明 |",
+                  "|---|---|---|---|---|---|"]
+        for row in reqs:
+            mark = {True: "✅", False: "❌", None: "—"}[row.get("pass")]
+            lines.append(f"| {row['name']} | `{row.get('expr') or ''}` "
+                         f"| {_ldo_req_fmt(row.get('actual'), row.get('unit'))} "
+                         f"| {_ldo_req_fmt(row.get('required'), row.get('unit'))} "
+                         f"| {mark} | {row.get('note') or ''} |")
+
+    margins = r.get("margins") or []
+    if margins:
+        lines += ["", "余量榜（1 = 压在限值上，0 = 余量用尽，<0 越限）：", "",
+                  "| 判据 | 实测 | 等级 |", "|---|---|---|"]
+        label = {"fail": "❌ 越限", "warn": "⚠️ 余量不足",
+                 "ok": "✅", "info": "—"}
+        for m in margins:
+            mark = "—" if m.get("kind") == "info" else label.get(
+                m["severity"], m["severity"])
+            lines.append(f"| {m['label']} | {m['display']} | {mark} |")
+    lines.append("")
+    return lines
+
+
+def _ldo_req_fmt(v, unit: str | None) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_ldo_req_fmt(x, unit) for x in v) + "]"
+    if unit == "Ω":
+        return f"{v*1e3:.4g} mΩ"
+    if unit == "µF":
+        return f"{v:.4g} µF"
+    if unit == "℃":
+        return f"{v:.4g} ℃"
+    if unit == "V":
+        return f"{v:.4g} V"
+    return f"{v:.4g}"
+
+
+def _g(v, nd: int = 4) -> str:
+    if v is None:
+        return "—"
+    return f"{float(v):.{nd}g}"
+
+
 def to_markdown(report: dict) -> str:
     r = report["result"]
     meta = (report.get("extras") or {}).get("topology_meta") or {}
@@ -347,7 +467,11 @@ def to_markdown(report: dict) -> str:
     if not warns and not errs:
         lines.append("- ✅ 所有已实现判据通过")
     lines.append("")
-    req = _requirements_md(r)
+    if r.get("topology") == "ldo_stability":
+        lines.extend(_ldo_md(r))
+        lines.append("")
+    req = ([] if r.get("topology") == "ldo_stability"
+           else _requirements_md(r))
     if req:
         lines.extend(req)
     op = (report.get("extras") or {}).get("operating_point") or r.get("operating_point")
@@ -400,6 +524,18 @@ def to_markdown(report: dict) -> str:
     lines.append("")
     lines.append("## 未覆盖项（本版不建模）")
     lines.append("")
+    if r.get("topology") == "ldo_stability":
+        for item in (
+            "相位裕度/环路增益：没有厂商的 A0/极点参数，本版不反推 PM；"
+            "稳定性只按手册声明的 COUT/ESR 窗口判定（ADR-030）",
+            "ESR 的温度与直流偏压依赖：曲线是 25℃/0V 典型值；"
+            "Tj 升高与输出偏压下的 ESR 偏移未建模",
+            "负载瞬态、纹波、PSRR、噪声：未评估（只看直流工作点与稳定性窗口）",
+            "θJA 的板级差异：手册值来自 JEDEC 测试板；实际铜面积/层数/散热过孔未建模",
+            "芯片落图：符号、引脚映射与库身份回读未做（本版不写画布）",
+        ):
+            lines.append(f"- {item}")
+        return "\n".join(lines) + "\n"
     uncovered = ["温度漂移", "直流偏压降容", "寄生参数(ESL/ESR)", "EMC/干扰", "机械与散热"]
     op = (report.get("extras") or {}).get("operating_point") or r.get("operating_point") or {}
     bias = op.get("bias")

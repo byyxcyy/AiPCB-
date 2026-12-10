@@ -1,0 +1,75 @@
+{
+  "id": "topo.ldo_stability",
+  "kind": "topology",
+  "title": "LDO 稳定性（压差 / 结温 / ESR 窗口）",
+  "ports": [
+    { "name": "VIN", "type": "power", "role": "source" },
+    { "name": "VOUT", "type": "power", "role": "out" },
+    { "name": "GND", "type": "ground" },
+    { "name": "EN", "type": "digital", "role": "control", "note": "可选；本版不建模使能时序" }
+  ],
+  "spec": {
+    "vin": "V（输入电压）",
+    "iout": "A（负载电流）",
+    "ta": "℃（环境温度）",
+    "cout": "F（输出电容；绑定参数表料号）",
+    "esr_freq": "Hz（判定 ESR 时取的频点；手册通常不给，必须显式或默认 100kHz 并标注假设）"
+  },
+  "models": [
+    {
+      "name": "headroom",
+      "expr": "Vin - Vout",
+      "note": "压差余量；必须 ≥ 手册在 Iout 处的压差上限"
+    },
+    {
+      "name": "Pdiss",
+      "expr": "(Vin-Vout)*Iout + Vin*Iq_max",
+      "note": "芯片功耗；Iq 用最大值，属于保守取法"
+    },
+    {
+      "name": "Tj",
+      "expr": "Ta + Pdiss*theta_JA",
+      "note": "结温；theta_JA 依赖封装/铜面积，必须带条件"
+    },
+    {
+      "name": "Cout_eff",
+      "expr": "Cout_nominal * dc_bias_factor(Vout)",
+      "note": "有效容值：偏压降容是确定性乘子；曲线是 25℃ 典型值"
+    },
+    {
+      "name": "ESR_window",
+      "expr": "ESR_min <= ESR(Cout, f) <= ESR_max",
+      "note": "窗口来自厂商手册的 Recommended Operating Conditions；本工具不反推相位裕度"
+    }
+  ],
+  "requirements": {
+    "ldo": {
+      "Dropout": "Vin - Vout >= Vdo(Iout)",
+      "Tj": "Ta + Pd*theta_JA <= Tj_max",
+      "Cout": "Cout_eff >= Cout_effective_min",
+      "ESR": "ESR_min <= ESR@f <= ESR_max"
+    }
+  },
+  "validity": {
+    "rules": [
+      "Vin 必须在器件推荐范围内；Iout 不得超过器件最大值",
+      "稳定性只按手册声明的 COUT/ESR 窗口判定：手册不给就不可评估",
+      "ESR 必须取自参数表曲线，且频点落在曲线覆盖范围内；超出即不可评估",
+      "theta_JA 只在手册给出的封装/测试板条件下有效，跨板/跨封装不可照搬"
+    ],
+    "assumptions": [
+      "稳态直流工作点：不含上电时序、负载瞬态、纹波与 PSRR",
+      "ESR 曲线是 25℃、0V 直流偏压、0A 交流下的典型值；温度/偏压依赖未建模",
+      "ESR 的测试频率由 --esr-freq 指定（默认 100kHz，工程假设）",
+      "不计算相位裕度：LDO 手册通常不给 A0/极点位置，编一组参数算 PM 等于编数据"
+    ]
+  },
+  "known_issues": [
+    "多数 LDO 手册不给 ESR 的测试频率；同一颗电容在 100kHz 与 1MHz 的 ESR 可能差 2 倍，结论会随频点变",
+    "老一代 LDO（如 AMS1117）要求 ESR 不能太低；现代 MLCC 的 mΩ 级 ESR 可能落在窗口外，但这取决于具体厂商手册是否给了窗口",
+    "theta_JA 的 JEDEC 测试板与实际 PCB 不同；本工具只做一阶热预算，不做热仿真",
+    "使能/软启动/浪涌电流、输出放电、短路保护未建模"
+  ],
+  "maturity": "analytic",
+  "maturity_note": "v0.14：手册窗口 + 压差/结温/容值/ESR 判定 + 参数表 ESR 曲线 + CLI/报告/单测；未落图（缺符号与引脚映射回读），未做实板测量，也没有相位裕度模型"
+}

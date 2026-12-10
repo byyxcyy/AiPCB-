@@ -113,6 +113,16 @@ def _fmt_pct(v: float) -> str:
     return f"±{v*100:.4g}%"
 
 
+def _fmt_vdo(v: float | None) -> str:
+    return "不可评估" if v is None else f"{v:.4g}V"
+
+
+def _stability_label(status: str) -> str:
+    return {"pass": "✅ 落在手册 ESR 窗口内",
+            "fail": "❌ 超出手册 ESR 窗口",
+            "not_evaluated": "— 不可评估（缺窗口或缺 ESR 数据）"}.get(status, status)
+
+
 def _disp_width(text: str) -> int:
     """终端列宽：CJK 全角算 2 列。"""
     import unicodedata
@@ -126,8 +136,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append(("python", sys.version.split()[0], "ok"))
     checks.append(("trace", __version__, "ok"))
     for rel in ("topologies/rc_lpf.json", "topologies/divider.json",
-                "topologies/sallen_key.json", "params/params.json",
-                "chips/opamps.json"):
+                "topologies/sallen_key.json", "topologies/ldo_stability.json",
+                "params/params.json", "chips/opamps.json", "chips/ldos.json"):
         p = DATA_ROOT / rel
         checks.append((rel, "present" if p.exists() else "MISSING",
                        "ok" if p.exists() else "fail"))
@@ -148,6 +158,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         checks.append(("params 偏压曲线",
                        f"{st['with_dc_bias']}/{st['capacitors']} 只电容有曲线",
                        bias_status))
+        esr_status = "ok" if st["with_esr"] >= st["capacitors"] else "warn"
+        checks.append(("params ESR 曲线",
+                       f"{st['with_esr']}/{st['capacitors']} 只电容有 ESR 曲线",
+                       esr_status))
         dist_status = "ok" if st["with_distribution"] >= st["tolerance_applicable"] else "warn"
         checks.append(("params 容差分布",
                        f"{st['with_distribution']}/{st['count']} 条声明分布"
@@ -161,6 +175,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                        "ok" if chips.records else "warn"))
     except ChipError as exc:
         checks.append(("chips 芯片库", str(exc).splitlines()[0], "fail"))
+    try:
+        from .chips import LdoTable
+        ldos = LdoTable()
+        stable = sum(1 for c in ldos.list() if c.esr_window)
+        checks.append(("ldos LDO 芯片库",
+                       f"{len(ldos.records)} 条（{stable} 条有 ESR 窗口）",
+                       "ok" if ldos.records else "warn"))
+    except ChipError as exc:
+        checks.append(("ldos LDO 芯片库", str(exc).splitlines()[0], "fail"))
 
     easyeda = shutil.which("easyeda")
     if not easyeda:
@@ -453,6 +476,33 @@ def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
                     else (f"芯片库 {chip.lcsc} {chip.mpn}"
                           "（GBW/SR/Iout 取自库记录）") if chip
                     else "CLI --opamp-*（未绑定芯片库）")
+    elif args.topo == "ldo_stability":
+        if (r_part or c_part or r1_part or r2_part
+                or any(v is not None for v in opamp_flags.values())):
+            raise ParamError(
+                "ldo_stability 用 --part（LDO 芯片库）与 --cout-part（输出电容）；"
+                "--r-part/--c-part/--r1-part/--r2-part/--opamp-* 不适用")
+        if getattr(args, "bias_v", None) is not None:
+            raise ParamError("--bias-v 不适用于 ldo_stability：输出电容的偏压由 "
+                             "Vout 决定，工具会自动乘偏压降容")
+        if getattr(args, "temp", None) is not None:
+            raise ParamError("ldo_stability 用 --ta 给环境温度（结温由 Pd·θJA 算出），"
+                             "--temp 是 rc_lpf 的电阻温漂选项")
+        if not args.part:
+            raise ParamError("--topo ldo_stability 需要 --part（LDO 的 LCSC 料号）："
+                             "压差/热阻/ESR 窗口都来自芯片库，不能猜")
+        for label in ("vin", "iout", "ta"):
+            if getattr(args, label, None) in (None, ""):
+                raise ParamError(f"--topo ldo_stability 需要 --{label}")
+        from . import ldo as ldo_mod
+        freq = parse(args.esr_freq) if getattr(args, "esr_freq", None) else \
+            ldo_mod.DEFAULT_ESR_FREQ_HZ
+        result, parts = ldo_mod.analyze(
+            part=args.part, vin=parse(args.vin), iout=parse(args.iout),
+            ta=parse(args.ta), cout_part=args.cout_part,
+            esr_freq_hz=freq,
+            esr_freq_explicit=bool(getattr(args, "esr_freq", None)))
+        return result, parts
     else:
         raise KeyError(args.topo)
 
@@ -518,15 +568,20 @@ def cmd_solve(args: argparse.Namespace) -> int:
         return 0 if result.get("feasibility") != "infeasible" else 2
 
     if result.get("feasibility") == "infeasible":
-        print("✗ 无解")
+        print("✗ 判定不通过" if args.topo == "ldo_stability" else "✗ 无解")
         for e in result.get("errors", []):
             print("  " + e)
         return 2
 
     print(f"拓扑: {result['topology']}")
     for p in parts:
-        print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}（{p['value']}，"
-              f"{p['tolerance'] or '容差未知'}）")
+        if p.get("kind") in ("opamp", "ldo"):
+            print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}"
+                  f"（{p.get('package') or '—'}，芯片）")
+        else:
+            print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}"
+                  f"（{p.get('value') or '—'}，"
+                  f"{p.get('tolerance') or '容差未知'}）")
     if args.topo == "rc_lpf":
         if result.get("C_nominal") is not None:
             print(f"  R = {result['R_human']}   C = {result['C_nominal_human']}（标称）"
@@ -554,6 +609,34 @@ def cmd_solve(args: argparse.Namespace) -> int:
               f"dln(fc)/dln(C1)={s['dln_fc_dln_C1']:+.3f}  "
               f"dln(Q)/dln(C1)={s['dln_q_dln_C1']:+.3f}")
         _print_requirements(result)
+    elif args.topo == "ldo_stability":
+        print(f"  LDO: {result['part']['mpn']}（{result['part']['lcsc']}，"
+              f"{result['part']['package']}）  {result['vout_v']:g}V / "
+              f"{result['part']['iout_max_a']:g}A")
+        print(f"  工作点: Vin={result['vin_v']:g}V  Iout={result['iout_a']:g}A  "
+              f"Ta={result['ta_c']:g}℃")
+        print(f"  压差: Vin−Vout={result['headroom_v']:.4g}V，手册上限 "
+              f"{_fmt_vdo(result['dropout_v'])}"
+              + (f"（余量 {result['dropout_margin_pct']:+.1f}%）"
+                 if result.get("dropout_margin_pct") is not None else ""))
+        print(f"  功耗/结温: Pd={result['pd_w']:.4g}W，Tj={result['tj_c']:.1f}℃ / "
+              f"{result['tj_max_c']:g}℃（余量 {result['tj_margin_c']:.1f}℃）")
+        if result.get("cout_uf") is not None:
+            print(f"  输出电容: {result['cout_uf']:.4g}µF"
+                  + (f"（含偏压降容 {result['cout_eff_uf']:.4g}µF）"
+                     if result.get("cout_eff_uf") is not None else ""))
+        else:
+            print("  输出电容: 未绑定（--cout-part）")
+        if result.get("esr_ohm") is not None:
+            win = result.get("esr_window_ohm")
+            print(f"  ESR: {result['esr_ohm']*1e3:.4g}mΩ @ "
+                  f"{result['esr_freq_hz']/1e3:.4g}kHz"
+                  + (f"（窗口 {win[0]*1e3:g}–{win[1]*1e3:g}mΩ，"
+                     f"余量 {result['esr_margin_pct']:+.1f}%）" if win else
+                     "（手册未给窗口）"))
+        print(f"  稳定性: {_stability_label(result['stability'])}")
+        for a in result.get("assumptions") or []:
+            print(f"  假设: {a}")
     else:
         print(f"  R1 = {result['R1_human']}   R2 = {result['R2_human']}")
         print(f"  Vout: 目标 {result['vout_target']:.4g} V → 实际 {result['vout_actual']:.4f} V"
@@ -580,7 +663,8 @@ def cmd_simulate(args: argparse.Namespace) -> int:
             print("  " + e)
         return 2
     if args.topo not in ("rc_lpf", "sallen_key"):
-        print("simulate 目前支持 rc_lpf / sallen_key（分压是 DC 问题，用 xcheck）")
+        print("simulate 目前支持 rc_lpf / sallen_key（分压是 DC 问题，用 xcheck；"
+              "LDO 是工作点判定，用 solve）")
         return 2
 
     rl = float("inf") if result["rl_ohm"] is None else result["rl_ohm"]
@@ -816,6 +900,11 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
         print("✗ 无解，无法对拍")
         for e in result.get("errors", []):
             print("  " + e)
+        return 2
+
+    if args.topo == "ldo_stability":
+        print("✗ ldo_stability 没有 AC/瞬态网表可对拍：它是工作点判定"
+              "（压差/结温/ESR 窗口），结论由 solve 给出", file=sys.stderr)
         return 2
 
     outdir = Path(args.out or "out")
@@ -1209,8 +1298,8 @@ def cmd_deck(args: argparse.Namespace) -> int:
         for e in result.get("errors", []):
             print("  " + e)
         return 2
-    if args.topo == "sallen_key":
-        print("✗ deck 暂不支持 sallen_key：画布 deck 只映射 rc_lpf/divider；"
+    if args.topo in ("sallen_key", "ldo_stability"):
+        print(f"✗ deck 暂不支持 {args.topo}：画布 deck 只映射 rc_lpf/divider；"
               "模型 deck 请用 xcheck", file=sys.stderr)
         return 2
     if not args.page:
@@ -1359,6 +1448,11 @@ def cmd_layout(args: argparse.Namespace) -> int:
         print("✗ 无解，无法落图")
         for e in result.get("errors", []):
             print("  " + e)
+        return 2
+    if args.topo == "ldo_stability":
+        print("✗ LDO 落图暂不支持：需要 3 脚符号、引脚映射与库身份回读"
+              "（当前 ldos.json 只记了 deviceUuid，symbolUuid 为空）；"
+              "本版只做求解/判定（下一站做落图）", file=sys.stderr)
         return 2
     if args.topo == "sallen_key":
         bound = {p["role"] for p in parts}
@@ -1574,6 +1668,35 @@ def cmd_params(args: argparse.Namespace) -> int:
             print(f"  温度 {args.temp:g}℃：与曲线条件一致，可直接使用")
         return 0
 
+    if args.params_cmd == "esr":
+        rec = table.require(args.lcsc)
+        freq = parse(args.freq)
+        val, status = rec.esr_at(freq)
+        if val is None:
+            print(f"{rec.lcsc} {rec.mpn} @ {freq:g}Hz: 不可评估（{status}）")
+            rng = rec.esr_range
+            if rng:
+                print(f"  曲线范围 {rng[0]:.3g}–{rng[1]:.3g}Hz（{rec.esr_conditions()}）")
+            print("  不把未知当 0；报告会标注「ESR 未评估」")
+            return 0
+        print(f"{rec.lcsc} {rec.mpn} @ {freq:g}Hz: ESR = {val*1e3:.4g}mΩ")
+        meta = rec.esr_meta or {}
+        rng = rec.esr_range or (0.0, 0.0)
+        print(f"  曲线: {len(rec.esr)} 点，{rng[0]:.3g}–{rng[1]:.3g}Hz，"
+              f"@ {rec.esr_conditions()}（|Z|_R 的 R 曲线）")
+        if meta.get("source_url"):
+            sha = (meta.get("curve_sha256") or "")[:12]
+            print(f"  来源: {meta['source_url']}")
+            print(f"        曲线指纹 {sha}…，取于 {meta.get('fetched_at')}")
+        if meta.get("cross_checked_url"):
+            print(f"  同源核对: {meta['cross_checked_url']}（逐点一致）")
+        cond = (meta.get("conditions") or {})
+        if args.temp is not None and cond.get("temperature_c") is not None:
+            if abs(args.temp - float(cond["temperature_c"])) > 1.0:
+                print(f"  ⚠ 温度 {args.temp:g}℃ 与曲线条件 {float(cond['temperature_c']):g}℃ 不同："
+                      "ESR 的温度依赖未建模，不能外推")
+        return 0
+
     raise ParamError(f"未知 params 子命令: {args.params_cmd}")
 
 
@@ -1712,6 +1835,15 @@ def build_parser() -> argparse.ArgumentParser:
         # sallen_key
         s.add_argument("--q", default=None,
                        help="Sallen-Key 的品质因数（如 0.707）；不猜默认值")
+        # ldo_stability
+        s.add_argument("--part", default=None,
+                       help="LDO 的 LCSC 料号（芯片库 ldos.json：压差/热阻/ESR 窗口）")
+        s.add_argument("--cout-part", default=None,
+                       help="输出电容的 LCSC 料号（参数表：容值 + ESR 曲线 + 偏压降容）")
+        s.add_argument("--iout", default=None, help="负载电流（A），如 0.5 / 500m")
+        s.add_argument("--ta", default=None, help="环境温度（℃）")
+        s.add_argument("--esr-freq", default=None,
+                       help="判定稳定性时取 ESR 的频率（默认 100k，工程假设）")
         s.add_argument("--vout-pk", default=None,
                        help="输出峰值电压（V）：用于 SR / Iout 要求；不给就标未评估")
         s.add_argument("--opamp-gbw", default=None,
@@ -1778,6 +1910,11 @@ def build_parser() -> argparse.ArgumentParser:
     pb = psub.add_parser("bias", help="按偏压查电容保持率")
     pb.add_argument("lcsc")
     pb.add_argument("--voltage", type=float, required=True)
+    pe = psub.add_parser("esr", help="按频率查电容 ESR（LDO 稳定性用）")
+    pe.add_argument("lcsc")
+    pe.add_argument("--freq", default="100k", help="频率，如 100k / 1M（默认 100k）")
+    pe.add_argument("--temp", type=float, default=None,
+                    help="工作温度 ℃：与曲线条件不同即标注未建模")
     pb.add_argument("--temp", type=float, default=None,
                     help="工作温度 ℃；与曲线条件不同则判不可评估（TCC×偏压未建模）")
     pr.set_defaults(func=cmd_params)

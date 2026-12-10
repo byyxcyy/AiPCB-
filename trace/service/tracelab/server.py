@@ -100,6 +100,17 @@ def _solve(payload: dict) -> dict:
             rl=_ohm(payload.get("rl")),
         )
         return res.to_dict()
+    if topo == "ldo_stability":
+        from .ldo import DEFAULT_ESR_FREQ_HZ, analyze
+        result, _ = analyze(
+            part=str(payload["part"]),
+            vin=_num(payload["vin"]),
+            iout=_num(payload["iout"]),
+            ta=_num(payload["ta"]),
+            cout_part=payload.get("cout_part") or None,
+            esr_freq_hz=_num(payload.get("esr_freq"), DEFAULT_ESR_FREQ_HZ),
+            esr_freq_explicit=bool(payload.get("esr_freq")))
+        return result
     if topo == "sallen_key":
         res = mod.solve(
             fc=_num(payload["fc"]),

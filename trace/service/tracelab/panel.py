@@ -86,7 +86,9 @@ def params_dir() -> Path:
 def _norm(payload: dict) -> dict:
     topo = str(payload.get("topo") or "").strip()
     if topo not in ("rc_lpf", "divider", "sallen_key"):
-        raise ValueError(f"未知拓扑: {topo!r}")
+        raise ValueError(
+            f"面板暂不支持拓扑 {topo!r}（支持 rc_lpf / divider / sallen_key；"
+            "LDO 的 CLI/报告已支持，面板与落图在下一站）")
     base = dict({"rc_lpf": DEFAULT_RC, "divider": DEFAULT_DIVIDER,
                  "sallen_key": DEFAULT_SK}[topo])
     for k in base:

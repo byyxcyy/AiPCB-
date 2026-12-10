@@ -447,6 +447,124 @@ def for_sallen_key(result: dict, mc: dict | None, parts: list[dict],
     return _rank(out)
 
 
+def for_ldo(result: dict, mc: dict | None, parts: list[dict],
+            bias: dict | None, topo_meta: dict) -> list[Margin]:
+    """LDO 的余量榜：压差、结温、输出电容、ESR 窗口（双侧）。
+
+    与 RC/SK 的差异：没有被反解的元件值，也没有"fc 偏离"这类指标；
+    危险度最高的是**结温**（热设计错会烧）与**ESR 窗口**（不稳会振荡）。
+    ESR 是双侧判据，拆成"距下限"和"距上限"两条，避免用一个正数掩盖另一侧。
+    """
+    out: list[Margin] = []
+    headroom = float(result["headroom_v"])
+    dropout = result.get("dropout_v")
+
+    # 1) 压差
+    if dropout is None:
+        out.append(_mk(
+            "dropout", "压差余量", "供电", actual=headroom, limit=0.0,
+            direction="min", unit="V", display=f"Vin−Vout = {headroom:.4g}V",
+            limit_display="手册压差不可评估", warn_frac=0.2, kind="info",
+            margin_frac=1.0, why="手册没有覆盖该 Iout 的压差点",
+            source="ldos.json dropout_points"))
+    else:
+        out.append(_mk(
+            "dropout", "压差余量", "供电", actual=headroom, limit=dropout,
+            direction="min", unit="V",
+            display=f"Vin−Vout = {headroom:.4g}V（手册上限 {dropout:.4g}V）",
+            limit_display=f"≥ {dropout:.4g}V", warn_frac=0.2, kind="hard",
+            why="Vin−Vout 低于压差后 LDO 失去调整能力，输出随负载跌落",
+            source=result.get("dropout_condition") or "datasheet dropout",
+            details={"iout_a": result.get("iout_a")}))
+
+    # 2) 结温：余量按"从环境到上限"归一（0 = 正好等于环境温度）
+    tj = float(result["tj_c"])
+    tj_max = float(result["tj_max_c"])
+    ta = float(result["ta_c"])
+    span = max(tj_max - ta, 1e-9)
+    out.append(_mk(
+        "tj", "结温", "热", actual=tj, limit=tj_max, direction="max", unit="℃",
+        display=f"Tj = {tj:.1f}℃（Ta={ta:g}℃）",
+        limit_display=f"≤ {tj_max:g}℃",
+        warn_frac=0.2, kind="hard",
+        margin_frac=(tj_max - tj) / span,
+        why="Tj 由 Ta + Pd·θJA 决定；θJA 依赖封装与铜面积，跨板照搬会算错",
+        source=(f"θJA={result.get('theta_ja_c_per_w'):g}℃/W；"
+                f"{result.get('part', {}).get('theta_ja_conditions') or ''}"),
+        details={"pd_w": result.get("pd_w"), "ta_c": ta,
+                 "theta_ja": result.get("theta_ja_c_per_w")}))
+
+    # 3) 有效输出电容（稳定性所需）
+    cout_eff = result.get("cout_eff_uf")
+    ceff_min = result.get("cout_effective_min_uf")
+    if result.get("cout_uf") is None:
+        out.append(_mk(
+            "cout", "输出电容", "稳定性", actual=None, limit=1.0, direction="min",
+            unit="µF", display="未绑定输出电容", limit_display="≥ 手册下限",
+            warn_frac=0.2, kind="info", margin_frac=1.0,
+            why="没有输出电容就无法判定容值与 ESR", source="参数表 --cout-part"))
+    elif ceff_min is None:
+        out.append(_mk(
+            "cout", "输出电容", "稳定性", actual=cout_eff, limit=1.0,
+            direction="min", unit="µF",
+            display=f"{cout_eff:.4g}µF（手册未给下限）",
+            limit_display="手册未给", warn_frac=0.2, kind="info",
+            margin_frac=1.0, why="手册没有给出输出电容要求",
+            source="ldos.json stability"))
+    else:
+        out.append(_mk(
+            "cout", "有效输出电容", "稳定性", actual=cout_eff, limit=ceff_min,
+            direction="min", unit="µF",
+            display=f"{cout_eff:.4g}µF（标称 {result['cout_uf']:.4g}µF，含偏压降容）",
+            limit_display=f"≥ {ceff_min:g}µF（稳定性下限）", warn_frac=0.2,
+            kind="hard",
+            why="LDO 的内部补偿依赖输出电容；有效容值不足会破坏环路",
+            source="datasheet COUT / 有效容值条件（p.5 脚注）"))
+
+    # 4) ESR 窗口：拆成下限/上限两条
+    window = result.get("esr_window_ohm")
+    esr = result.get("esr_ohm")
+    if not window:
+        out.append(_mk(
+            "esr", "ESR 窗口", "稳定性", actual=None, limit=1.0, direction="min",
+            unit="×", display="手册未给 ESR 窗口", limit_display="—",
+            warn_frac=0.2, kind="info", margin_frac=1.0,
+            why="没有窗口就没有可比对的边界；不借用别家/别封装的数字",
+            source="ldos.json stability_note"))
+    elif esr is None:
+        out.append(_mk(
+            "esr", "ESR 窗口", "稳定性", actual=None, limit=1.0, direction="min",
+            unit="×", display="ESR 不可评估（缺曲线/超频段）",
+            limit_display=f"[{window[0]*1e3:g}, {window[1]*1e3:g}]mΩ",
+            warn_frac=0.2, kind="info", margin_frac=1.0,
+            why="缺 ESR 数据不给「通过」：unknown ≠ 满足",
+            source=result.get("esr_note") or "参数表 ESR 曲线"))
+    else:
+        lo, hi = float(window[0]), float(window[1])
+        out.append(_mk(
+            "esr_lo", "ESR 距下限", "稳定性", actual=esr / lo, limit=1.0,
+            direction="min", unit="×",
+            display=f"{_ohm(esr)} / {_ohm(lo)} = {esr/lo:.3g}×",
+            limit_display=f"≥ 1×（{_ohm(lo)}）", warn_frac=0.2, kind="hard",
+            why="ESR 太低时环路零点移出有效频段，相位裕度可能不足",
+            source=("datasheet COUT ESR 窗口下限；"
+                    f"取 {result.get('esr_freq_hz', 0)/1e3:.4g}kHz 处 ESR"),
+            details={"esr_ohm": esr, "lo_ohm": lo,
+                     "freq_hz": result.get("esr_freq_hz")}))
+        out.append(_mk(
+            "esr_hi", "ESR 距上限", "稳定性", actual=hi / esr, limit=1.0,
+            direction="min", unit="×",
+            display=f"{_ohm(hi)} / {_ohm(esr)} = {hi/esr:.3g}×",
+            limit_display=f"≥ 1×（{_ohm(hi)}）", warn_frac=0.2, kind="hard",
+            why="ESR 太高会把零点推进环路带宽内，稳定性变差",
+            source=("datasheet COUT ESR 窗口上限；"
+                    f"取 {result.get('esr_freq_hz', 0)/1e3:.4g}kHz 处 ESR"),
+            details={"esr_ohm": esr, "hi_ohm": hi,
+                     "freq_hz": result.get("esr_freq_hz")}))
+
+    return _rank(out)
+
+
 def _opamp_fmt(name: str, value: float) -> str:
     from .units import fmt
     if name == "GBW":

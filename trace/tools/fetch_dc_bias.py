@@ -306,12 +306,13 @@ def dump_table(table: dict) -> str:
     sentinels: dict[str, str] = {}
     copy = json.loads(json.dumps(table))
     for part in copy.get("parts", []):
-        curve = part.get("dc_bias")
-        if isinstance(curve, list) and curve:
-            key = f"__DCBIAS_{part['lcsc']}__"
-            sentinels[json.dumps(key)] = json.dumps(curve, ensure_ascii=False,
-                                                    separators=(",", ":"))
-            part["dc_bias"] = key
+        for field, tag in (("dc_bias", "DCBIAS"), ("esr", "ESR")):
+            curve = part.get(field)
+            if isinstance(curve, list) and curve:
+                key = f"__{tag}_{part['lcsc']}__"
+                sentinels[json.dumps(key)] = json.dumps(curve, ensure_ascii=False,
+                                                        separators=(",", ":"))
+                part[field] = key
     text = json.dumps(copy, indent=2, ensure_ascii=False)
     for quoted, compact in sentinels.items():
         text = text.replace(quoted, compact)
