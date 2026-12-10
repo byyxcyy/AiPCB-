@@ -41,6 +41,20 @@ _MIME = {
     ".woff2": "font/woff2",
 }
 
+# 内嵌面板的文档 origin 是编辑器的 https 源（blob 继承），从那里访问本机服务需要 CORS。
+# 只放行 EasyEDA 的官方编辑器源；额外源用 EDA_DESIGN_ALLOW_ORIGINS 覆盖/追加。
+_DEFAULT_ALLOWED_ORIGINS = ("https://pro.lceda.cn", "https://pro.easyeda.com")
+
+
+def _allowed_origins() -> set[str]:
+    origins = set(_DEFAULT_ALLOWED_ORIGINS)
+    for item in os.environ.get("EDA_DESIGN_ALLOW_ORIGINS", "").split(","):
+        item = item.strip()
+        if item:
+            origins.add(item)
+    return origins
+
+
 _CSP = ("default-src 'self'; "
         "connect-src 'self' ws: wss:; "
         "img-src 'self' data:; "
@@ -112,13 +126,24 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     # ---- 基础响应 ----
-    def _send(self, code: int, obj: dict, extra: dict | None = None) -> None:
+    def _cors_origin(self) -> str | None:
+        origin = self.headers.get("Origin")
+        return origin if origin and origin in _allowed_origins() else None
+
+    def _send(self, code: int, obj: dict, extra: dict | None = None,
+              cors: str = "origin") -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        if cors == "*":
+            self.send_header("Access-Control-Allow-Origin", "*")
+        else:
+            origin = self._cors_origin()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
@@ -190,14 +215,28 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, panel.catalog_endpoint())
             return
         if url.path == "/health":
+            # 只读元数据，允许任意源：扩展入口要用它做版本门禁
             self._send(200, {"ok": True, "service": "eda-design", "version": VERSION,
                              "topologies": ["rc_lpf", "divider"],
-                             "panel": "/panel/", "ws": "/ws"})
+                             "panel": "/panel/", "ws": "/ws"}, cors="*")
             return
         if url.path == "/ws":
             self._ws(query)
             return
         self._send(404, {"ok": False, "error": "not found"})
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        """CORS 预检：内嵌面板从 editor origin POST /api/xcheck（JSON）。"""
+        origin = self._cors_origin()
+        self.send_response(204)
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     # ---- POST ----
     def do_POST(self) -> None:  # noqa: N802

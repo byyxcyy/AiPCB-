@@ -30,6 +30,11 @@
   };
 
   const TOKEN = new URLSearchParams(location.search).get('token') || '';
+  // 两种托管方式共用同一份前端：
+  // - 浏览器直接开 http://127.0.0.1:8765/panel/：同源，BASE 就是 location.origin；
+  // - 被 .eext 内嵌（扩展页是 blob，同源但跨源到服务）：入口注入 __EDA_DESIGN_BASE__。
+  const SERVICE_BASE = String(window.__EDA_DESIGN_BASE__ || location.origin).replace(/\/+$/, '');
+  const api = (path) => SERVICE_BASE + path;
   const AUTH = TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {};
   const DEBOUNCE_MS = 180;
   const DEFAULTS = {
@@ -69,9 +74,10 @@
   // ---------------------------------------------------------------- 连接
 
   function wsUrl() {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const proto = SERVICE_BASE.startsWith('https:') ? 'wss' : 'ws';
+    const host = SERVICE_BASE.replace(/^https?:\/\//, '');
     const q = TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : '';
-    return `${proto}://${location.host}/ws${q}`;
+    return `${proto}://${host}/ws${q}`;
   }
 
   function connect() {
@@ -850,7 +856,7 @@
     els.xcheckBtn.disabled = true;
     els.xcheckBtn.textContent = '对拍中…';
     try {
-      const resp = await fetch('/api/xcheck', {
+      const resp = await fetch(api('/api/xcheck'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...AUTH },
         body: JSON.stringify(readForm()),
@@ -945,7 +951,7 @@
     // 先把料号目录拿回来：否则第一次 update 时下拉框还是空的，
     // 服务端只能按"不绑定"自由选值，用户会看到一组没料号的理想解。
     try {
-      const resp = await fetch('/api/catalog', { headers: AUTH });
+      const resp = await fetch(api('/api/catalog'), { headers: AUTH });
       const data = await resp.json();
       catalog = data.items || [];
     } catch (err) {

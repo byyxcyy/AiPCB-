@@ -8,7 +8,7 @@
 | 路径 | 内容 |
 |---|---|
 | `aiPcb设计/` | 设计文档：总体架构、模型与判据、拓扑库、参数表、工具链、路线图、ADR |
-| `eda-design/` | 可运行实现：求解器 + 容差/Monte Carlo + ngspice 对拍 + 落图对账 + 可审计报告 + 本地服务 |
+| `eda-design/` | 可运行实现：求解器 + 容差/Monte Carlo + ngspice 对拍 + 落图对账 + 可审计报告 + 本地服务 + `.eext` 面板 |
 
 ## 现在做到哪了
 
@@ -17,9 +17,12 @@
 - **阶段 2**：ngspice 对拍（AC / 瞬态 / 直流工作点），9 条判据
 - **阶段 3**：设计网表 → playbook → `sch apply` → 回读对账，8 条判据；rc_lpf 与分压都在真实画布跑通
 - **v0.6 补缺口**：偏压工作点接入求解（显式 `--bias-v`）、参数表容差分布（截断正态）、
-  分压真实料绑定（`--r1-part/--r2-part`）、画布 connectivity → SPICE deck（平台 SPICE 导出实测不可用）；
-  146 个测试通过
-- **下一步**：阶段 4 iframe 面板（余量榜 / 曲线 / 候选替换）
+  分压真实料绑定（`--r1-part/--r2-part`）、画布 connectivity → SPICE deck（平台 SPICE 导出实测不可用）
+- **v0.7 面板**：`/panel/` 三栏 iframe（余量榜 / 曲线 / 候选 / 溯源），常驻 WS；
+  改一个值 43–50 ms 更新（含 180 ms 去抖）
+- **v0.9 `.eext`**：面板内联进最小扩展（同源，绕开宿主不绘制跨源 iframe），
+  浮窗 + 版本门禁 + 只读通道；`./bin/eda-design eext` 生成确定性包；202 个测试通过
+- **下一步**：拓扑扩充（Sallen-Key / LDO 稳定性 / LED / ADC 分压）
 
 详见 [设计文档入口](aiPcb设计/README.md) 与 [路线图](aiPcb设计/08-路线图.md)。
 
@@ -50,6 +53,16 @@ cd eda-design
 ./bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
     --r1-part C23162 --r2-part C25804 --page <页名> --apply --report s3_div
 ./bin/eda-design reconcile --plan out/layout/s3_rc/plan.json
+
+# iframe 面板（阶段 4）
+./bin/eda-design panel                     # 面板地址
+./bin/eda-design panel --bench             # 延迟实测（p50/p95）
+
+# 打包 EasyEDA 扩展（导入一次；浮窗 + 版本门禁）
+./bin/eda-design eext
+
+# 起服务（前台阻塞；扩展打开面板时要有它在跑）
+./bin/eda-design panel --serve --port 8765
 ```
 
 需要 ngspice 时（无需 root）：

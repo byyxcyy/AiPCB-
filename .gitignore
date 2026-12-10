@@ -3,6 +3,7 @@
 
 # 生成物
 out/
+dist/
 .easyeda/
 easyeda-demo/
 

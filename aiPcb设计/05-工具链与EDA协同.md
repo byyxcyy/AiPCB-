@@ -68,7 +68,7 @@
 > 平台自带的 `sch netlist --type spice` 仍不可用（三种格式都 no file），
 > 所以"导出路径"没有接上，但"仿真的是画布那张图"这一目标已经用 ② 达到。
 
-## 5. 面板通道（v0.7 已实现）
+## 5. 面板通道（v0.7 面板 / v0.9 `.eext`）
 
 ```
 [iframe /panel/] ──WS /ws?token=…──> [design-service] ──> 求解器 / 参数表 / ngspice
@@ -82,10 +82,22 @@
 - 一条常驻 WS 承载"改参数 → 回状态"，带请求 id；SPICE 对拍走 `POST /api/xcheck`，
   不占住 WS（对拍 46ms，但拓扑变大后可能到秒级）；
 - 面板只读 + 发意图，**不直接调 `eda.*` 写接口**（ADR-001/ADR-020）；
-- 宿主接线：`bin/eda-design panel` 打印 `eda.sys_IFrame.openIFrame(iframeHtml, 1180, 760, …)` 片段；
-  本版还不是 `.eext`。
+- 宿主接线（v0.9）：`bin/eda-design eext` 生成 `dist/eda-design-panel-<版本>.eext`。
+  入口只做三件事：读 `/health`、校验扩展与服务同版、`openIFrame("/iframe/panel.html", 1180, 760, …)`。
+- 面板前端**内联**在 `iframe/panel.html` 里（宿主的 iframe 页是 blob，与编辑器同源）：
+  实测目标宿主**不绘制跨源 iframe**（同源 srcdoc 正常、127.0.0.1 与 https 跨源都空白，
+  但 WS/fetch 仍通），所以不能把服务页面当 iframe 嵌，必须内联（ADR-023）。
+  数据仍走 `ws://127.0.0.1:8765/ws` 与绝对地址的 `/api/*`；服务对编辑器源开 CORS 预检。
+- 宿主的 `openIFrame(htmlFileName, …)` **只接受扩展包内的 HTML 文件**，不能传
+  `<iframe src=…>` 字符串或远程 URL；v0.7 时 `panel` 命令打印的片段就是错的，v0.8 起改成指向 `.eext`。
+- 导入后宿主默认**关闭**「允许外部交互」：不勾选时 `sys_ClientUrl` 抛错，门禁会直接给出这条提示。
+- 版本门禁是硬拒绝：版本不一致/服务没起都不开窗，并说明“服务比扩展新 → 重新 eext 导入”
+  还是“扩展比服务新 → 重启 serve”。
+- 包内只有 `extension.json` / `dist/index.js` / `iframe/panel.html`；构建做只读白名单扫描，
+  出现 `sch_*`/`pcb_*` 等写接口即失败；zip 固定时间戳与顺序，同源码 → 同 sha256（ADR-022）。
 
-实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）。
+实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）；
+`.eext` 为 20818 字节，sha256 `c83ab696…`（v0.9.0，见实施记录）。
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 

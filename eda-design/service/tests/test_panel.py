@@ -250,9 +250,9 @@ class TestServer(unittest.TestCase):
         cls.httpd.server_close()
         os.environ.pop("EDA_DESIGN_TOKEN", None)
 
-    def _req(self, method, path, body=None, token=None):
+    def _req(self, method, path, body=None, token=None, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        headers = {}
+        headers = dict(headers or {})
         if body is not None:
             headers["Content-Type"] = "application/json"
         if token:
@@ -301,6 +301,35 @@ class TestServer(unittest.TestCase):
         resp, body = self._req("GET", "/api/catalog", token=self.TOKEN)
         self.assertEqual(resp.status, 200)
         self.assertEqual(len(json.loads(body)["items"]), 21)
+
+    def test_health_cors_is_open(self):
+        # 扩展入口要用 /health 做版本门禁；它只含版本等元数据
+        resp, _ = self._req("GET", "/health",
+                            headers={"Origin": "https://pro.lceda.cn"})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.getheader("Access-Control-Allow-Origin"), "*")
+
+    def test_preflight_allows_editor_origin(self):
+        resp, _ = self._req("OPTIONS", "/api/xcheck", headers={
+            "Origin": "https://pro.lceda.cn",
+            "Access-Control-Request-Method": "POST",
+        })
+        self.assertEqual(resp.status, 204)
+        self.assertEqual(resp.getheader("Access-Control-Allow-Origin"),
+                         "https://pro.lceda.cn")
+        self.assertIn("POST", resp.getheader("Access-Control-Allow-Methods"))
+        self.assertIn("Content-Type", resp.getheader("Access-Control-Allow-Headers"))
+
+    def test_cors_rejects_unknown_origin(self):
+        resp, _ = self._req("OPTIONS", "/api/xcheck", headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "POST",
+        })
+        self.assertEqual(resp.status, 204)
+        self.assertIsNone(resp.getheader("Access-Control-Allow-Origin"))
+        resp, _ = self._req("GET", "/api/catalog",
+                            headers={"Origin": "https://evil.example"})
+        self.assertIsNone(resp.getheader("Access-Control-Allow-Origin"))
 
     def test_unknown_topology_is_400(self):
         resp, body = self._req("POST", "/api/analyze",

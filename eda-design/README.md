@@ -6,11 +6,13 @@
 一条原则贯穿全部实现：**"判据通过"只说明在判据的定义下没超限，不等于整机正确**。
 所以每个结论都带来源、条件与未覆盖项，失败就报错，不写成"大致一致"。
 
-## 现在的形态（v0.7，可跑）
+## 现在的形态（v0.9，可跑）
 
 ```
 eda-design/
 ├─ bin/eda-design            启动器（纯 PYTHONPATH，无需安装）
+├─ eext/                     EasyEDA Pro 扩展源码：清单模板 + 入口脚本（面板由构建期内联）
+├─ dist/                     生成的 eda-design-panel-<版本>.eext（确定性的字节）
 ├─ tools/fetch_ngspice.sh    解包 ngspice 到 .tools/（不需要 root）
 ├─ tools/fetch_dc_bias.py    取厂商 DC bias 曲线 → 参数表（规格核对 + 双源比对 + 坐标校验）
 ├─ tools/verify_params.py    参数表与 EasyEDA 库记录逐项核对
@@ -35,9 +37,10 @@ eda-design/
 │  ├─ ws.py                  标准库 WebSocket：握手/帧/分片/ping/close（无第三方依赖）
 │  ├─ margins.py             余量榜：判据 → 归一化余量 + 每判据的警戒阈值
 │  ├─ panel.py               面板状态：求解+扫频+MC+余量+候选+溯源（复用 CLI 编排）
-│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / doctor / serve
+│  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
+│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（182 个；无 ngspice/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（202 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -73,12 +76,17 @@ bin/eda-design simulate --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
   --r-part C21190 --c-part C19702 --bias-v 5 --mc 300 --report bias_demo
 bin/eda-design params bias C19702 --voltage 5 --temp 85   # 温度≠曲线条件 → 不可评估
 
-# 阶段 4：面板（起服务 → 打印 iframe 地址与宿主片段 → 延迟实测）
+# 阶段 4：面板（起服务 → 打印地址 → 延迟实测）
 bin/eda-design serve --port 8765
-bin/eda-design panel                       # http://127.0.0.1:8765/panel/ + openIFrame 片段
+bin/eda-design panel                       # http://127.0.0.1:8765/panel/
 bin/eda-design panel --bench               # analyze × 20 的 p50/p95（预算 300ms）
 curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
+
+# 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
+bin/eda-design eext                        # dist/eda-design-panel-0.9.0.eext + sha256
+#   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
+#   之后：高级 → eda-design → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
 
 # 解析法 vs ngspice 对拍（阶段 2）：AC + 工作点 + 阶跃瞬态
 tools/fetch_ngspice.sh        # 首次：解包 ngspice 到 .tools/（不需要 root）
@@ -153,6 +161,32 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 - 平台 `sch netlist --type spice` 在本机宿主上对 spice/kicad/protel 都返回
   `Netlist export returned no file`，因此改走画布 deck（ADR-019），不假装接上。
 
+## 面板的宿主接线（v0.9：面板内联进 `.eext`）
+
+`eda.sys_IFrame.openIFrame(htmlFileName, …)` 只接受**扩展包内**的 HTML 文件，
+不能传 `<iframe src=…>` 字符串或远程 URL。而且目标宿主（EasyEDA Pro 4.1.128 / Electron 36）
+**不绘制跨源 iframe**：同源 srcdoc/blob 正常，`http://127.0.0.1` 与 https 跨源页面都空白
+（WS/fetch 仍通）。所以面板 UI 必须跟扩展页同源，不能把服务页面当 iframe 嵌。
+
+```
+eext/                       ── bin/eda-design eext ──>  dist/eda-design-panel-<版本>.eext
+├─ extension.json.tmpl      清单：菜单 registerFn、uuid、版本占位符
+└─ src/index.js             入口：读 /health → 版本门禁 → openIFrame("/iframe/panel.html")
+                              （iframe/panel.html 由构建器把 panel/ 三件前端内联生成）
+```
+
+- **版本门禁**：扩展版本与服务 `/health` 版本必须完全一致；不一致就拒绝开窗并说明
+  “服务比扩展新 → 重新 `eext` 并导入”，或“扩展比服务新 → 重启 `serve`”；
+- **只读通道**：入口只用 `sys_ClientUrl`（读 /health）、`sys_IFrame`、`sys_Dialog`、
+  `sys_Environment`；构建时扫描 `eda.*` 命名空间白名单，出现 `sch_*`/`pcb_*` 等写接口直接失败；
+- **数据仍由服务算**：内联页用 `__EDA_DESIGN_BASE__` 拼 `ws://…/ws` 与 `/api/*`；
+  浏览器直接打开 `/panel/` 时仍默认同源；
+- **CORS**：服务对编辑器源（`pro.lceda.cn` / `pro.easyeda.com`）回显 CORS 并响应预检，
+  未知源不下发头；`/health` 只含版本元数据，保持 `*`；
+- **联网权限**：宿主对导入的扩展默认**关闭**“允许外部交互”，首次使用需在
+  扩展管理器 → eda-design 面板 → 配置里勾选；
+- **可复现**：zip 固定时间戳/权限/顺序，同样源码 → 同样 sha256（`eext --json` 可核对装的哪一版）。
+
 ## 已知边界
 
 | 边界 | 现状 |
@@ -163,9 +197,9 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
-| 面板 | 还不是 `.eext`（用 `panel` 打印的片段打开）；不监听画布事件；分压无 MC/容差带 |
-| 面板依赖 | 需要本机 `serve` 在跑；静态资源公开、数据端点要 token |
-| 版本 | `__version__ = 0.7.0`；`doctor` 一次列出依赖、数据、容差覆盖、偏压曲线、EDA 与 ngspice 可用性 |
+| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；不监听画布事件；分压无 MC/容差带 |
+| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.9 后要重新导入 .eext |
+| 版本 | `__version__ = 0.9.0`；扩展与服务必须同版才能开窗 |
 
 ## 路线
 
@@ -179,7 +213,11 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
   画布 deck + `--from-canvas`、C14663 核查结论入审计（仍"未评估"）
 - [x] v0.7 阶段 4：iframe 面板（余量榜 / 曲线 / 候选替换 / 溯源），去抖 180ms + 请求 id；
   服务端 calculate p50 5.0ms，浏览器内更新 43–50ms（预算 300ms）
-- [ ] 面板打包成最小 `.eext`（浮窗 + 版本门禁 + 只读通道）
+- [x] v0.8 最小 `.eext`：`bin/eda-design eext`（版本注入 + 只读白名单 + 确定性 zip）；
+  入口做版本门禁（宿主里程碑）
+- [x] v0.9 面板内联进 `.eext`：跨源 iframe 在目标宿主不绘制，改成构建期内联同源页面；
+  服务对编辑器源开 CORS；202 个测试通过
+- [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）
 - [ ] 非线性/开关拓扑（二极管、MOS、LDO）——扩库后复用同一套对拍

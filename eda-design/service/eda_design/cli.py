@@ -1281,7 +1281,7 @@ def cmd_params(args: argparse.Namespace) -> int:
 
 
 def cmd_panel(args: argparse.Namespace) -> int:
-    """打印面板地址与宿主片段；--serve 起服务，--bench 实测延迟。"""
+    """打印面板地址与宿主接线方式；--serve 起服务，--bench 实测延迟。"""
     import os
 
     from . import panel as panel_mod
@@ -1289,11 +1289,13 @@ def cmd_panel(args: argparse.Namespace) -> int:
     token = os.environ.get("EDA_DESIGN_TOKEN")
     base = f"http://{args.host}:{args.port}"
     url = f"{base}/panel/" + (f"?token={token}" if token else "")
+    # 宿主 API 的 openIFrame(htmlFileName, …) 只接受**扩展包内**的 html 文件，
+    # 不能直接把 <iframe src=…> 或远程 URL 传进去；真正的宿主接线是 `.eext`。
     snippet = (
-        "// EasyEDA 扩展里打开面板（宿主 API：eda.sys_IFrame.openIFrame）\n"
-        "eda.sys_IFrame.openIFrame(\n"
-        f"  '<iframe src=\"{url}\" style=\"width:100%;height:100%;border:0\"></iframe>',\n"
-        "  1180, 760, 'eda-design-panel', {});")
+        "// 宿主里请用扩展打开（openIFrame 只接受扩展包内的 html 文件）\n"
+        "// 1) 打包并导入一次： ./bin/eda-design eext\n"
+        "// 2) 起服务：            ./bin/eda-design serve --port 8765\n"
+        "// 3) 菜单：              高级 → eda-design → 打开设计面板")
 
     if args.bench:
         bench = panel_mod.bench({"topo": args.topo}, n=20)
@@ -1316,9 +1318,35 @@ def cmd_panel(args: argparse.Namespace) -> int:
         return 0
     print(f"面板地址: {url}")
     print(f"鉴权: {'Bearer token（已设置 EDA_DESIGN_TOKEN）' if token else '未设置 token（仅本机，无鉴权）'}")
-    print("\n宿主片段（EasyEDA 扩展内执行）:")
+    print("\n宿主接线（v0.8：.eext，不用手打片段）:")
     print(snippet)
     print("\n先起服务: ./bin/eda-design serve --port %d" % args.port)
+    return 0
+
+
+def cmd_eext(args: argparse.Namespace) -> int:
+    """把 eext/ 打成 .eext（确定性的字节；版本从包内 __version__ 注入）。"""
+    from . import eext as eext_mod
+
+    try:
+        result = eext_mod.build(args.out)
+    except eext_mod.EextError as exc:
+        print(f"✗ 扩展包构建失败: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        _dump({"ok": True, **result})
+        return 0
+
+    print(f"扩展包: {result['path']}（{result['bytes']} 字节，v{result['version']}）")
+    print(f"sha256: {result['sha256']}")
+    print("\n安装（一次）:")
+    print("  1. EasyEDA Pro → 高级 → 扩展管理器 → 导入 .eext")
+    print("  2. 启用「eda-design 面板」→ 配置 → 勾选「允许外部交互」")
+    print("  3. 起服务: ./bin/eda-design serve --port 8765")
+    print("  4. 菜单: 高级 → eda-design → 打开设计面板（可在扩展设置里勾「显示在顶部菜单」）")
+    print("\n版本门禁: 扩展与服务版本不一致、服务没起时都不会开窗，"
+          "并说明该更新哪一边。")
     return 0
 
 
@@ -1433,7 +1461,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="工作温度 ℃；与曲线条件不同则判不可评估（TCC×偏压未建模）")
     pr.set_defaults(func=cmd_params)
 
-    pn = sub.add_parser("panel", help="iframe 面板：地址、宿主片段、延迟实测（阶段 4）")
+    pn = sub.add_parser("panel", help="iframe 面板：地址、宿主接线、延迟实测（阶段 4）")
     pn.add_argument("--host", default="127.0.0.1")
     pn.add_argument("--port", type=int, default=8765)
     pn.add_argument("--serve", action="store_true", help="顺带起服务（前台阻塞）")
@@ -1441,6 +1469,11 @@ def build_parser() -> argparse.ArgumentParser:
     pn.add_argument("--topo", default="rc_lpf", choices=sorted(REGISTRY))
     pn.add_argument("--json", action="store_true")
     pn.set_defaults(func=cmd_panel)
+
+    ee = sub.add_parser("eext", help="打包 EasyEDA Pro 扩展（.eext）：浮窗 + 版本门禁")
+    ee.add_argument("--out", default=None, help="输出目录（默认 eda-design/dist）")
+    ee.add_argument("--json", action="store_true")
+    ee.set_defaults(func=cmd_eext)
 
     rc = sub.add_parser("reconcile", help="落图对账：画布回读 vs 设计网表（阶段 3）")
     rc.add_argument("--plan", required=True, help="layout 生成的 plan.json")
