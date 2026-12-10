@@ -1,4 +1,4 @@
-"""芯片库：厂商相关的器件（当前只有运放）。
+"""芯片库：厂商相关的器件（运放 + LDO）。
 
 为什么单独一层（与 ADR-003 一致）：
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .params import DATA_ROOT
+from .symbols import fingerprint_pairs
 
 DEFAULT_PATH = DATA_ROOT / "chips" / "opamps.json"
 
@@ -191,11 +192,34 @@ class ChipTable:
 #
 # 与运放同一条原则：厂商无关的"稳定性判据"在拓扑里，具体器件的
 # 压差/热阻/ESR 窗口必须能在手册里指出页码与条件。
-# 与运放的区别：LDO 不需要 5 个引脚的符号（本版不落图），但需要
-# **电学 + 热学 + 稳定性** 三组数据；缺哪组就标哪组不可评估。
+# 与运放的区别：LDO 的符号脚数不固定（TLV767 7 脚、AMS1117 4 脚），
+# 所以引脚归属是"符号上的每一个脚"，不是固定的 5 个角色（ADR-031）；
+# 数据侧要 **电学 + 热学 + 稳定性 + 引脚** 四组，缺哪组就标哪组不可评估。
 # ==========================================================================
 
 LDO_PATH = DATA_ROOT / "chips" / "ldos.json"
+
+# LDO 符号允许出现引脚角色（ADR-031）。nc 是给"确实不接"的脚留的位置，本版不用：
+# 宁可加载失败，也不让一个脚悄悄悬空。
+LDO_PIN_ROLES = ("vin", "vout", "gnd", "en", "sns", "ep")
+
+LDO_PIN_ROLE_LABEL = {
+    "vin": "输入", "vout": "输出", "gnd": "地", "en": "使能",
+    "sns": "取样/反馈", "ep": "散热焊盘",
+}
+
+
+def pin_fingerprint(pins: dict, pin_names: dict) -> str:
+    """引脚表指纹：只由"引脚号 + 引脚名"决定，与导出文件的时间戳/client 无关。
+
+    厂商每次导出符号都会换 client id 与 updateTime（实测同一符号两次导出的
+    字节不同），所以字节哈希只能当快照；能当"引脚有没有被改"证据的是这个
+    规范化指纹。与参数表的 curve_sha256（数据指纹）· sha256_html（页面快照）
+    是同一组分工。
+    """
+    return fingerprint_pairs(
+        [(str(n), str(pin_names.get(str(n), "")))
+         for nums in pins.values() for n in nums])
 
 
 @dataclass(frozen=True)
@@ -232,6 +256,12 @@ class LdoChip:
     datasheet: dict = field(default_factory=dict)
     verified: str = ""
     fetched_at: str = ""
+    pin_count: int = 0
+    pins: dict = field(default_factory=dict)          # 角色 → (引脚号, …)
+    pin_names: dict = field(default_factory=dict)     # 引脚号 → 符号里的名字
+    required_straps: dict = field(default_factory=dict)   # 手册要求：sns→vout、ep→gnd
+    default_straps: dict = field(default_factory=dict)    # 设计默认：en→vin
+    pin_source: dict = field(default_factory=dict)
 
     @property
     def esr_window(self) -> tuple[float, float] | None:
@@ -252,6 +282,16 @@ class LdoChip:
                 return vdo, "ok"
         return None, (f"Iout={iout_a:g}A 超过手册最大测试点 "
                       f"{self.dropout_points[-1][0]:g}A，压差不可评估")
+
+    def pin(self, role: str) -> tuple[str, ...]:
+        nums = self.pins.get(role)
+        if not nums:
+            raise ChipError(
+                f"{self.lcsc} 的符号没有 {role}（{LDO_PIN_ROLE_LABEL.get(role, role)}）脚")
+        return tuple(nums)
+
+    def all_pin_numbers(self) -> tuple[str, ...]:
+        return tuple(n for nums in self.pins.values() for n in nums)
 
     def provenance(self, role: str = "U") -> dict:
         return {
@@ -286,6 +326,12 @@ class LdoChip:
             "stability_condition": self.stability_condition,
             "stability_note": self.stability_note,
             "datasheet": dict(self.datasheet),
+            "pinCount": self.pin_count,
+            "pins": {k: list(v) for k, v in self.pins.items()},
+            "pinNames": dict(self.pin_names),
+            "requiredStraps": dict(self.required_straps),
+            "defaultStraps": dict(self.default_straps),
+            "pinSource": dict(self.pin_source),
         })
         return d
 
@@ -308,9 +354,97 @@ def _opt_num(data: dict, key: str, where: str) -> float | None:
     return float(v)
 
 
+
+def _validate_ldo_pins(data: dict, where: str) -> tuple[int, dict, dict, dict, dict, dict]:
+    """符号引脚全归属（ADR-031）：每个脚必须且只能属于一个角色。
+
+    LDO 的失败模式和运放相反：运放是 5 脚、少一个会**接错**；LDO 是 7 脚、
+    多一个（EP/第二个 GND），漏掉就是"根本没接"——verify 只报 floatingPins=1，
+    对账里才看得出来。所以这里用 pinCount 与脚号并集做机械核对。
+    """
+    pins = data.get("pins") or {}
+    if not isinstance(pins, dict) or not pins:
+        raise ChipError(f"{where} 缺少 pins（符号上的每个脚都要有归属，ADR-031）")
+    bad = [r for r in pins if r not in LDO_PIN_ROLES]
+    if bad:
+        raise ChipError(
+            f"{where} 的 pins 有未知角色 {bad}；允许 {list(LDO_PIN_ROLES)}"
+            "（本版不允许 nc：宁可加载失败，也不让一个脚悄悄悬空）")
+    for role in ("vin", "vout", "gnd"):
+        if not pins.get(role):
+            raise ChipError(
+                f"{where} 的引脚映射缺少 {role}（{LDO_PIN_ROLE_LABEL[role]}）")
+    seen: dict[str, str] = {}
+    normalized: dict[str, tuple[str, ...]] = {}
+    for role, nums in pins.items():
+        if not isinstance(nums, (list, tuple)) or not nums:
+            raise ChipError(f"{where} 的 pins.{role} 必须是非空引脚号列表")
+        got: list[str] = []
+        for number in nums:
+            number = str(number).strip()
+            if not number:
+                raise ChipError(f"{where} 的 pins.{role} 有空引脚号")
+            if number in seen:
+                raise ChipError(
+                    f"{where} 的引脚 {number} 同时属于 {seen[number]} 与 {role}："
+                    "一个脚只能有一个归属")
+            seen[number] = role
+            got.append(number)
+        normalized[role] = tuple(got)
+
+    count = data.get("pinCount")
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        raise ChipError(f"{where} 缺少有效的 pinCount（符号上的脚数）")
+    if count != len(seen):
+        ordered = sorted(seen, key=lambda n: int(n) if n.isdigit() else 10 ** 9)
+        raise ChipError(
+            f"{where} 的 pinCount={count}，但 pins 只覆盖 {len(seen)} 个脚 {ordered}："
+            "漏了 EP 或第二个地脚——画布上它会悬空，verify 只报 floatingPins=1")
+
+    names = data.get("pin_names") or {}
+    if not isinstance(names, dict):
+        raise ChipError(f"{where} 的 pin_names 必须是 {{引脚号: 名字}}")
+    names = {str(k): str(v) for k, v in names.items()}
+    missing = [n for n in seen if not names.get(n, "").strip()]
+    if missing:
+        raise ChipError(
+            f"{where} 的 pin_names 没覆盖引脚 {missing}：回读对账要按脚号 + 名字认脚")
+
+    straps: dict[str, dict] = {}
+    for key in ("requiredStraps", "defaultStraps"):
+        raw = data.get(key) or {}
+        if not isinstance(raw, dict):
+            raise ChipError(f"{where} 的 {key} 必须是 {{源角色: 目标角色}}")
+        for src, dst in raw.items():
+            if src not in normalized:
+                raise ChipError(f"{where} 的 {key}.{src} 不是已定义角色")
+            if dst not in normalized:
+                raise ChipError(
+                    f"{where} 的 {key}.{src} → {dst}：目标不是已定义角色")
+            if dst == src:
+                raise ChipError(f"{where} 的 {key} 把 {src} 绑到自己")
+        straps[key] = dict(raw)
+
+    pin_source = data.get("pinSource") or {}
+    if not isinstance(pin_source, dict):
+        raise ChipError(f"{where} 的 pinSource 必须是对象（记录引脚表从哪来）")
+    for key in ("method", "fetchedAt"):
+        if not str(pin_source.get(key) or "").strip():
+            raise ChipError(f"{where} 的 pinSource 缺少 {key}（引脚表必须可追溯）")
+    expected = pin_fingerprint(normalized, names)
+    if pin_source.get("pinFingerprint") != expected:
+        raise ChipError(
+            f"{where} 的 pinSource.pinFingerprint 与 pins/pinNames 不一致："
+            f"算出来是 {expected}；引脚表被手改过？用 tools/symbol_pins.py 重新导出")
+
+    return count, normalized, names, straps["requiredStraps"], straps["defaultStraps"], dict(pin_source)
+
+
 def _validate_ldo(data: dict, where: str) -> LdoChip:
     lcsc = _require_str(data, "lcsc", where)
     where = f"{where}({lcsc})"
+    pin_count, pins, pin_names, required, default, pin_source = _validate_ldo_pins(
+        data, where)
     points = data.get("dropout_points") or []
     if not isinstance(points, list) or not points:
         raise ChipError(f"{where} 缺少 dropout_points（压差不能猜）")
@@ -368,11 +502,13 @@ def _validate_ldo(data: dict, where: str) -> LdoChip:
         stability_note=str(data.get("stability_note") or "").strip(),
         library_uuid=str(data.get("libraryUuid") or ""),
         device_uuid=str(data.get("deviceUuid") or ""),
-        symbol_uuid=str(data.get("symbolUuid") or ""),
+        symbol_uuid=_require_str(data, "symbolUuid", where),
         source=_require_str(data, "source", where),
         datasheet=dict(data.get("datasheet") or {}),
         verified=str(data.get("verified") or ""),
         fetched_at=_require_str(data, "fetched_at", where),
+        pin_count=pin_count, pins=pins, pin_names=pin_names,
+        required_straps=required, default_straps=default, pin_source=pin_source,
     )
 
 

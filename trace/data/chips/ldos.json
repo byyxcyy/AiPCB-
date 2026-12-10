@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "note": "LDO 芯片库（厂商相关）：拓扑只定义判据，具体器件的压差/热阻/ESR 窗口必须能在手册里指出页码与条件。缺哪组数据就标哪组不可评估，不拿别的厂商/别的封装的数字顶上（ADR-002/ADR-030）。",
+  "schemaVersion": 2,
+  "note": "LDO 芯片库（厂商相关）：拓扑只定义判据，具体器件的压差/热阻/ESR 窗口必须能在手册里指出页码与条件。缺哪组数据就标哪组不可评估，不拿别的厂商/别的封装的数字顶上（ADR-002/ADR-030）。v2 起加符号引脚全归属（ADR-031）：pins/pinNames/pinCount 由 tools/symbol_pins.py 从库符号只读导出，requiredStraps 是手册要求、defaultStraps 是设计默认，pinSource.pinFingerprint 是引脚表指纹（手改即加载失败）。",
   "chips": [
     {
       "lcsc": "C2867572",
@@ -10,7 +10,52 @@
       "package": "WSON-6 (DRV)",
       "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
       "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
-      "symbolUuid": "",
+      "symbolUuid": "4a0395eaa51d4cf5889d943ccc1f3c82",
+      "pinCount": 7,
+      "pins": {
+        "vin": [
+          "6"
+        ],
+        "vout": [
+          "1"
+        ],
+        "gnd": [
+          "3",
+          "5"
+        ],
+        "en": [
+          "4"
+        ],
+        "sns": [
+          "2"
+        ],
+        "ep": [
+          "7"
+        ]
+      },
+      "pin_names": {
+        "1": "OUT",
+        "2": "FB/SNS",
+        "3": "GND",
+        "4": "EN",
+        "5": "GND",
+        "6": "IN",
+        "7": "EP"
+      },
+      "requiredStraps": {
+        "sns": "vout",
+        "ep": "gnd"
+      },
+      "defaultStraps": {
+        "en": "vin"
+      },
+      "pinSource": {
+        "method": "lib device get → lib symbol export-source → .elibz2 → .elibu PIN/ATTR（tools/symbol_pins.py）",
+        "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+        "pinFingerprint": "c5a54e172840633d68abe8488165403637b8e802afdcc0f725ed3fb084f4d2cd",
+        "sourceSha256": "b5cf44fa6436e4f67faad59b0a964d795cf16c741c5d89167c64d62807bef55d",
+        "fetchedAt": "2026-12-11"
+      },
       "vout_v": 3.3,
       "vout_tol_frac": 0.01,
       "vin_min_v": 2.5,
@@ -57,7 +102,35 @@
       "package": "SOT-223-3L",
       "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
       "deviceUuid": "710e85d0901e4548925bb3e21a646fdd",
-      "symbolUuid": "",
+      "symbolUuid": "f9bf0646a08f40bebd227f0a9ae9831c",
+      "pinCount": 4,
+      "pins": {
+        "vin": [
+          "3"
+        ],
+        "vout": [
+          "2",
+          "4"
+        ],
+        "gnd": [
+          "1"
+        ]
+      },
+      "pin_names": {
+        "1": "ADJ(GND)",
+        "2": "VOUT",
+        "3": "VIN",
+        "4": "VOUT"
+      },
+      "requiredStraps": {},
+      "defaultStraps": {},
+      "pinSource": {
+        "method": "lib device get → lib symbol export-source → .elibz2 → .elibu PIN/ATTR（tools/symbol_pins.py）",
+        "deviceUuid": "710e85d0901e4548925bb3e21a646fdd",
+        "pinFingerprint": "ad9714c821bd9fa84604c48966c18ac79d5b1cc7356954d255821287aec64b7d",
+        "sourceSha256": "39cf201cbdb21e62d84a260cdaeaa7a93daaf221995489d1e7971b2d28527bc6",
+        "fetchedAt": "2026-12-11"
+      },
       "vout_v": 3.3,
       "vout_tol_frac": 0.02,
       "vin_min_v": 4.75,

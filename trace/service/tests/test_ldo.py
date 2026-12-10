@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tracelab import cli, ldo, report, server
-from tracelab.chips import ChipError, LdoTable
+from tracelab.chips import ChipError, LdoTable, pin_fingerprint
 from tracelab.params import ParamError, ParamTable
 from tracelab.topologies import ldo_stability
 
@@ -48,7 +48,7 @@ def _write_table(parts: list[dict]) -> Path:
 
 def _write_ldos(chips: list[dict]) -> Path:
     tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
-    json.dump({"schemaVersion": 1, "chips": chips}, tmp, ensure_ascii=False)
+    json.dump({"schemaVersion": 2, "chips": chips}, tmp, ensure_ascii=False)
     tmp.close()
     return Path(tmp.name)
 
@@ -68,9 +68,20 @@ def _ldo_record(**over):
         "cout_effective_min_uf": 0.5,
         "esr_min_ohm": 0.002, "esr_max_ohm": 0.5,
         "stability_condition": "TJ=-40..125",
+        "symbolUuid": "sym-test",
+        "pinCount": 4,
+        "pins": {"vin": ["3"], "vout": ["2", "4"], "gnd": ["1"]},
+        "pin_names": {"1": "GND", "2": "VOUT", "3": "VIN", "4": "VOUT"},
+        "requiredStraps": {}, "defaultStraps": {},
+        "pinSource": {"method": "test", "deviceUuid": "dev-test",
+                      "sourceSha256": "0" * 64, "fetchedAt": "2026-12-10"},
         "source": "test", "fetched_at": "2026-12-10",
     }
     rec.update(over)
+    src = dict(rec.get("pinSource") or {})
+    if "pinFingerprint" not in src:
+        src["pinFingerprint"] = pin_fingerprint(rec["pins"], rec["pin_names"])
+    rec["pinSource"] = src
     return rec
 
 
@@ -167,6 +178,75 @@ class TestLdoChipTable(unittest.TestCase):
         with self.assertRaises(ChipError):
             LdoTable(path)
 
+
+    def test_real_ldo_pins_match_measured_symbol(self):
+        tlv = LdoTable().require("C2867572")
+        self.assertEqual(tlv.pin_count, 7)
+        self.assertEqual(tlv.symbol_uuid, "4a0395eaa51d4cf5889d943ccc1f3c82")
+        self.assertEqual(tlv.pins["gnd"], ("3", "5"))
+        self.assertEqual(tlv.pins["ep"], ("7",))
+        self.assertEqual(tlv.pin_names["2"], "FB/SNS")
+        self.assertEqual(tlv.required_straps, {"sns": "vout", "ep": "gnd"})
+        self.assertEqual(tlv.default_straps, {"en": "vin"})
+        ams = LdoTable().require("C2891839")
+        self.assertEqual(ams.pin_count, 4)
+        self.assertEqual(ams.pins["vout"], ("2", "4"))
+        self.assertEqual(set(ams.pins), {"vin", "vout", "gnd"})
+        self.assertEqual(ams.required_straps, {})
+
+    def test_pin_count_mismatch_is_rejected(self):
+        path = _write_ldos([_ldo_record(pinCount=6)])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("pinCount", str(ctx.exception))
+
+    def test_dropping_ep_is_rejected(self):
+        rec = _ldo_record(
+            pinCount=7,
+            pins={"vin": ["6"], "vout": ["1"], "gnd": ["3", "5"], "en": ["4"],
+                  "sns": ["2"]},
+            pin_names={"1": "OUT", "2": "FB/SNS", "3": "GND", "4": "EN",
+                       "5": "GND", "6": "IN", "7": "EP"})
+        path = _write_ldos([rec])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("EP", str(ctx.exception))
+
+    def test_duplicate_pin_across_roles_is_rejected(self):
+        rec = _ldo_record(
+            pins={"vin": ["3"], "vout": ["2", "4"], "gnd": ["1"], "ep": ["1"]},
+            pinCount=4)
+        path = _write_ldos([rec])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("同时属于", str(ctx.exception))
+
+    def test_pin_names_must_cover_all_pins(self):
+        rec = _ldo_record(pin_names={"1": "GND", "2": "VOUT", "3": "VIN"})
+        path = _write_ldos([rec])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("pin_names", str(ctx.exception))
+
+    def test_strap_target_must_be_a_defined_role(self):
+        rec = _ldo_record(requiredStraps={"sns": "vcc"})
+        path = _write_ldos([rec])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("不是已定义角色", str(ctx.exception))
+
+    def test_hand_edited_pin_table_is_rejected(self):
+        rec = _ldo_record()
+        rec["pinSource"]["pinFingerprint"] = "0" * 64
+        path = _write_ldos([rec])
+        with self.assertRaises(ChipError) as ctx:
+            LdoTable(path)
+        self.assertIn("pinFingerprint", str(ctx.exception))
+
+    def test_empty_symbol_uuid_is_rejected(self):
+        path = _write_ldos([_ldo_record(symbolUuid="")])
+        with self.assertRaises(ChipError):
+            LdoTable(path)
 
 class TestLdoTopology(unittest.TestCase):
     def _part(self):

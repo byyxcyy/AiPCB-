@@ -100,7 +100,7 @@
 实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）；
 `.eext` 为 23019 字节，sha256 `bf6616de…`（v0.13.0，见实施记录；发布物在 `trace/releases/`）。
 
-## 5.5 LDO 数据从哪来（v0.14）
+## 5.5 LDO 数据从哪来（v0.14 电学/热学 / v0.15 引脚表）
 
 LDO 的压差/热阻/ESR 窗口不在 EasyEDA 器件库的结构化字段里，得读手册：
 
@@ -108,6 +108,9 @@ LDO 的压差/热阻/ESR 窗口不在 EasyEDA 器件库的结构化字段里，�
 easyeda lib by-lcsc  --lcsc C2867572          # 确认器件身份（libraryUuid/deviceUuid）
 easyeda lib datasheet --lcsc C2867572         # 页码索引（第一页/摘要）
 easyeda lib datasheet --lcsc C2867572 --pages 5-6   # 推荐工作条件、热阻、电气特性
+
+# 引脚表（落图用）：库符号只读导出，不靠手抄
+python3 tools/symbol_pins.py --lcsc C2867572 --verify
 ```
 
 连接器给的是**按页提取的文本**，多栏表格会被打散（一行的数字可能跑到另一段）。

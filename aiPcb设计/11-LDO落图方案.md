@@ -158,29 +158,33 @@ $ easyeda lib symbol export-source --uuid 4a0395eaa51d4cf5889d943ccc1f3c82 \
   "sns":  ["2"],
   "ep":   ["7"]
 },
-"pinNames": {"1": "OUT", "2": "FB/SNS", "3": "GND", "4": "EN",
-             "5": "GND", "6": "IN", "7": "EP"},
+"pin_names": {"1": "OUT", "2": "FB/SNS", "3": "GND", "4": "EN",
+              "5": "GND", "6": "IN", "7": "EP"},
 "requiredStraps": {"sns": "vout", "ep": "gnd"},
 "defaultStraps":  {"en": "vin"},
 "pinSource": {
   "method": "lib device get → lib symbol export-source（.elibz2 → .elibu）",
-  "symbolSha256": "…", "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
-  "fetchedAt": "2026-12-10"
+  "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+  "pinFingerprint": "c5a54e17…（只由脚号+名字决定）",
+  "sourceSha256": "b5cf44fa…（导出快照，每次导出都会变）",
+  "fetchedAt": "2026-12-11"
 }
 ```
 
 AMS1117：`pinCount: 4`，`pins` 无 `en`/`sns`/`ep`，`requiredStraps` 为空，
 `defaultStraps` 为空。
 
-### 3.2 `chips.py` 校验（新增 5 条，全部「不合规就拒绝加载」）
+### 3.2 `chips.py` 校验（7 条，全部「不合规就拒绝加载」）
 
 | # | 规则 | 挡住的错误 |
 |---|---|---|
-| 1 | 角色 ⊆ `{vin,vout,gnd,en,sns,ep,nc}`；`vin/vout/gnd` 非空 | 拼错角色名 |
+| 1 | 角色 ⊆ `{vin,vout,gnd,en,sns,ep}`（本版不允许 `nc`）；`vin/vout/gnd` 非空 | 拼错角色名 / 用 nc 掩盖悬空 |
 | 2 | 一个脚号只能属一个角色 | 把 5 脚同时写进 `gnd` 与 `ep` |
 | 3 | `pinCount == len(所有脚号并集)` | **漏 EP / 漏第二个地脚** |
-| 4 | `pinNames` 覆盖全部脚号 | 回读时认不出脚 |
-| 5 | `requiredStraps` 的目标必须是已定义角色 | 把 SNS 绑到不存在的网络 |
+| 4 | `pin_names` 覆盖全部脚号 | 回读时认不出脚 |
+| 5 | straps 的源与目标都必须是已定义角色，且不能绑自己 | 把 SNS 绑到不存在的网络 |
+| 6 | `symbolUuid` 非空 | 落图没有库身份可比 |
+| 7 | `pinSource.pinFingerprint` == 由 `pins`+`pin_names` 重算的指纹 | **引脚表被手改**（"看起来是工具产物"其实不是） |
 
 第 3 条是这一站最值钱的一条：v0.11 的运放是 5 脚、少一个就接错；LDO 是 7 脚、
 **多一个**，失败模式从「接错」变成「根本没接」。
@@ -188,15 +192,24 @@ AMS1117：`pinCount: 4`，`pins` 无 `en`/`sns`/`ep`，`requiredStraps` 为空�
 ### 3.3 新工具 `tools/symbol_pins.py`（只读，可复现）
 
 ```bash
-python3 tools/symbol_pins.py --lcsc C2867572 [--json]
-# 读 device get → symbol export-source → 解 zip → 解析 PIN/ATTR
-# 输出：pins[{number,name}], pinCount, symbolUuid, sourceSha256
-# 任一环节失败 → 非零退出，不写半份数据
+python3 tools/symbol_pins.py --lcsc C2867572            # 人读的引脚表
+python3 tools/symbol_pins.py --lcsc C2867572 --json     # 机读（喂 ldos.json）
+python3 tools/symbol_pins.py --lcsc C2867572 --verify   # 与 ldos.json 比指纹
+# 读 by-lcsc → device get → symbol export-source → 解 zip → 解析 PIN/ATTR
+# 退出码：0 一致 / 2 漂移 / 3 工具不可用或导出失败（不当作通过）
 ```
 
-用途：`ldos.json` 里的引脚表**不是手抄的**，是工具产物；`pinSource.symbolSha256`
-记录「读的是哪一份符号」。`--verify` 重取比对，符号被厂商改了就报出来（与
-`fetch_dc_bias.py --verify` 同一套思路）。
+两个实测结论（2026-12-11）改写了本节原来的写法：
+
+1. **指纹不能取 zip 的 sha256**。同一符号两次导出，zip 字节与 `.elibu` 字节都不同
+   （每次换随机 `client` id 和新 `updateTime`），所以字节哈希只能当**快照**。
+   能当"引脚被改过"证据的是规范化指纹：只由「脚号 + 名字」决定。
+   与参数表的 `curve_sha256`（数据指纹）/ `sha256_html`（页面快照）同一组分工。
+2. **画布上的 `symbol.uuid` 不是库符号 uuid**。`sch list` 报的是工程内副本
+   （TLV76733：`e2503094…`），拿它去 `lib symbol export-source` 会报
+   "Official symbol file is missing"；库符号要经 `lib device get` 的
+   `association.symbolUuid`（`4a0395ea…`）取。所以芯片库存**库符号 uuid**，
+   落图前的身份核对比 **`lib by-lcsc` 的 deviceUuid**，永不比画布 symbol.uuid。
 
 ### 3.4 `solve` 的输入扩展
 
