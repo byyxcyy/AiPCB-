@@ -7,11 +7,11 @@
 给嘉立创 EDA 专业版加一层「**指标 → 数学模型 → 元件值 → 仿真 → 落图 → 对账**」的闭环：
 数值全部由求解器产出，语言模型只负责问需求、选拓扑、解释结果、调用工具。
 
-## 现在做到哪了（2026-12-10 · v0.12）
+## 现在做到哪了（2026-12-10 · v0.13）
 
 | 能力 | 状态 | 位置 |
 |---|---|---|
-| 求解骨架（RC 低通、电阻分压、Sallen-Key） | ✅ 可跑，270 个测试通过 | [实施记录（v0.1→v0.12）](07-实施记录-v0.1.md) |
+| 求解骨架（RC 低通、电阻分压、Sallen-Key） | ✅ 可跑，274 个测试通过 | [实施记录（v0.1→v0.13）](07-实施记录-v0.1.md) |
 | E12/E24/E96 取整 + 无解诊断 | ✅ | 同上 |
 | 含源/负载阻抗的真实 fc 与增益 | ✅ | [模型与判据](02-模型与判据.md) |
 | 容差包络 + Monte Carlo + 曲线 PNG | ✅ | 同上 |
@@ -33,22 +33,28 @@
 | 位号避让 / 防串页回读 / 电气-版式分开判 | ✅ | 同上 |
 | iframe 面板：余量榜/曲线/候选/溯源 | ✅ `/panel/` + WS，43–50ms 更新 | [仿真与浮窗](06-仿真与浮窗.md) |
 | 候选替换（只选真实料，不编价差） | ✅ 点一下换料重算 | 同上 |
-| 面板打包成 `.eext` | ✅ `bin/eda-design eext`：面板内嵌（同源）+ 版本门禁 + 只读白名单 + 确定性 zip | [实施记录 v0.9](07-实施记录-v0.1.md) |
+| 面板打包成 `.eext` | ✅ `bin/trace eext`：面板内嵌（同源）+ 版本门禁 + 只读白名单 + 确定性 zip | [实施记录 v0.9](07-实施记录-v0.1.md) |
 | Sallen-Key 二阶低通（求解/仿真/对拍） | ✅ `--topo sallen_key --q`；E96 阻 × E12 容反解，16 角包络 + fc/Q 双分布 | [实施记录 v0.10](07-实施记录-v0.1.md) |
 | Sallen-Key 落图与对账（5 器件 / 6 网络 / 真实运放） | ✅ 8 条判据全过（pin_net 13/13）；四元件绑定 + 运放芯片库 + 逐颗容差 | [实施记录 v0.11](07-实施记录-v0.1.md) |
 | `requirements` 通路（运放规格要求） | ✅ GBW/SR/Iout 带条件输出；缺 `--vout-pk` 标未评估；`--opamp-part` 用芯片库规格自动核对，`--opamp-*` 可覆盖 | [模型与判据](02-模型与判据.md) |
 | 芯片库（厂商相关） | ✅ 首条：TLV9061IDBVR（库身份 + 角色→引脚号映射 + 库规格 + 来源） | [模块与拓扑库](03-模块与拓扑库.md) |
 | Sallen-Key 面板接入 | ✅ 三栏扩到 5 器件：四元件+运放、fc/Q 双分布、运放 GBW/SR/Iout 余量、Q 门槛候选 | [实施记录 v0.12](07-实施记录-v0.1.md) |
+| 产品更名 + 发布物入库 | ✅ 产品名 **Trace**（原 eda-design）；`releases/trace-panel-0.13.0.eext` + SHA256SUMS 随仓库推送；`bin/eda-design` shim 到 v1.0 | [实施记录 v0.13](07-实施记录-v0.1.md) |
 | 拓扑扩充（LDO 稳定性/LED/ADC 分压） | ⬜ | [模块与拓扑库](03-模块与拓扑库.md) |
 
 ## 从哪开始（下一步只做一件）
 
-**v0.12 完成 Sallen-Key 面板接入**：第三个标签页，输入是 fc / Q / Rs / Rl / Vout_pk +
-四颗无源件 + 运放（芯片库）；中间是 16 角包络 + 四颗独立 MC，fc 与 f0 两条标线；
-右边是 10 条余量（含运放 GBW/SR/Iout 的"实测 / 要求"与 fc、Q 两条容差带）、
-Q 门槛候选与逐器件溯源。默认值就是 v0.11 落到真实画布的那组料；
-`panel --topo sallen_key --bench` 实测 p50 9.2ms。270 个测试通过。
-细节与真实输出见 [实施记录 v0.12](07-实施记录-v0.1.md)。
+**v0.12 完成 Sallen-Key 面板接入，v0.13 把产品正式定名 Trace**：面板第三个标签页，
+输入是 fc / Q / Rs / Rl / Vout_pk + 四颗无源件 + 运放（芯片库）；中间是 16 角包络 +
+四颗独立 MC，fc 与 f0 两条标线；右边是 10 条余量（含运放 GBW/SR/Iout 的"实测 / 要求"
+与 fc、Q 两条容差带）、Q 门槛候选与逐器件溯源。默认值就是 v0.11 落到真实画布的那组料；
+`panel --topo sallen_key --bench` 实测 p50 9.2ms。
+
+更名不是换皮：`bin/trace`、Python 包 `tracelab`、`/health` 的 `service=trace`、
+扩展包 `trace-panel-0.13.0.eext` 一起改；扩展 uuid 不变，所以重装是替换同一个菜单项。
+`bin/eda-design` 留了一个 shim（提示后转发），v1.0 移除；旧环境变量
+`EDA_DESIGN_*` 仍被读取。扩展包现在进 `releases/`，clone 下来直接可装。274 个测试通过。
+细节与真实输出见 [实施记录 v0.13](07-实施记录-v0.1.md)。
 
 下一步只做一件：**LDO 稳定性（ESR 窗口）**。SK 面板已经把"多器件拓扑怎么进面板"
 这条路走通（逐颗容差、独立第二指标、器件规格余量）；LDO 需要新的数据
@@ -64,49 +70,50 @@ BOM 仍显示标称值；理由与边界见 ADR-017。C14663 没有曲线，因�
 ## 5 分钟上手（现有代码）
 
 ```bash
-cd ~/PCB/test/eda-design
-./bin/eda-design doctor
-./bin/eda-design solve   --topo rc_lpf --fc 1k --rs 1k --rl 10k
-./bin/eda-design solve   --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
+cd ~/PCB/test/trace
+./bin/trace doctor
+./bin/trace solve   --topo rc_lpf --fc 1k --rs 1k --rl 10k
+./bin/trace solve   --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
 # Sallen-Key：四颗无源件 + 运放都绑真实料（芯片库 C398358 TLV9061IDBVR）
-./bin/eda-design solve   --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+./bin/trace solve   --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
     --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 \
     --opamp-part C398358
-./bin/eda-design simulate --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+./bin/trace simulate --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
     --vout-pk 1 --mc 300 --points 81 --report sk_demo
-./bin/eda-design xcheck  --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --report sk_x
-./bin/eda-design simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --mc 300 --report demo
-./bin/eda-design params audit
-./bin/eda-design params bias C19702 --voltage 5      # 10µF/10V 在 5V 下只剩 28.3%
+./bin/trace xcheck  --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --report sk_x
+./bin/trace simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --mc 300 --report demo
+./bin/trace params audit
+./bin/trace params bias C19702 --voltage 5      # 10µF/10V 在 5V 下只剩 28.3%
 python3 tools/fetch_dc_bias.py --refresh             # 重取偏压曲线（dry-run，加 --apply 才写）
-./bin/eda-design simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M \
+./bin/trace simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --mc 300 --report bom_check
-./bin/eda-design xcheck  --topo rc_lpf --fc 1k --rs 100 --rl 1M --report phase2_demo
-./bin/eda-design xcheck  --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
-./bin/eda-design simulate --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+./bin/trace xcheck  --topo rc_lpf --fc 1k --rs 100 --rl 1M --report phase2_demo
+./bin/trace xcheck  --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
+./bin/trace simulate --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C19702 --bias-v 5 --mc 300 --report bias_demo
-./bin/eda-design deck    --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+./bin/trace deck    --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page <页名>     # 画布 deck vs 模型 deck
-./bin/eda-design xcheck  --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+./bin/trace xcheck  --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page <页名> --from-canvas
-./bin/eda-design serve   --port 8765
-./bin/eda-design panel                     # 面板 URL + 宿主片段
-./bin/eda-design panel --topo sallen_key   # 直接打开 SK 标签页
-./bin/eda-design panel --bench             # 延迟实测（p50/p95）
-./bin/eda-design panel --serve --port 8765 # 起服务
+./bin/trace serve   --port 8765
+./bin/trace panel                     # 面板 URL + 宿主片段
+./bin/trace panel --topo sallen_key   # 直接打开 SK 标签页
+./bin/trace panel --bench             # 延迟实测（p50/p95）
+./bin/trace panel --serve --port 8765 # 起服务
+./bin/trace eext                      # 构建扩展包（releases/ 里是发布物）
 
 # 阶段 3：落图与对账（需要 EasyEDA 开着 + daemon 就绪；默认只出计划不写画布）
-./bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
-./bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page RC_LPF_S3 --apply --report s3_rc   # 加 --apply 才写
-./bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
+./bin/trace layout --topo divider --vin 5 --vout 3.4 --rl 1M \
     --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
 # Sallen-Key（5 器件 / 6 网络）：四颗无源件 + 运放，默认只出计划
-./bin/eda-design layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+./bin/trace layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
     --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 \
     --opamp-part C398358 --page <空页> --report sk_s5
-./bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
+./bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 ```
 
 ## 文档地图
@@ -119,9 +126,9 @@ python3 tools/fetch_dc_bias.py --refresh             # 重取偏压曲线（dry-
 | [04-参数表与数据](04-参数表与数据.md) | 参数 schema、unknown 策略、曲线存法、维护流水线 | 接手册/嘉立创数据 |
 | [05-工具链与EDA协同](05-工具链与EDA协同.md) | easyeda CLI/连接器/事件 API、读写契约、面板通道 | 接 EDA、写落图 |
 | [06-仿真与浮窗](06-仿真与浮窗.md) | 三条仿真路径、面板信息设计、性能与降级 | 做面板与仿真 |
-| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext、v0.10 Sallen-Key + requirements、v0.11 SK 落图与对账、v0.12 SK 面板；真实输出、判据、已知限制 | 交接/复现 |
+| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext、v0.10 Sallen-Key + requirements、v0.11 SK 落图与对账、v0.12 SK 面板、v0.13 更名与发布物；真实输出、判据、已知限制 | 交接/复现 |
 | [08-路线图](08-路线图.md) | 阶段划分、验收标准、优先级与风险 | 排期 |
-| [09-决策记录](09-决策记录.md) | 28 条关键决策的背景/决定/后果 | 想改方向时 |
+| [09-决策记录](09-决策记录.md) | 29 条关键决策的背景/决定/后果 | 想改方向时 |
 | [10-背景与经验](10-背景与经验.md) | 技能/工具/数据的区别、踩过的坑、与 easyeda-agent 的分工 | 新人接手时 |
 
 ## 三条不能破的约定

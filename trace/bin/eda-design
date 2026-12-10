@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# 兼容 shim：v0.13 起产品改名为 trace。保留一个发布周期，v1.0 移除。
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+printf '⚠ 命令 eda-design 已改名为 trace（本 shim 将于 v1.0 移除）\n' >&2
+exec "$ROOT/bin/trace" "$@"

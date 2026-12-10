@@ -6,7 +6,7 @@
 |---|---|---|
 | 执行 | `easyeda` CLI/daemon | 读写画布、门禁、checkpoint、审计 |
 | 通道 | EDA Agent Connector（`.eext`） | EDA 内极薄桥：WS ↔ `eda.*` |
-| 计算 | design-service | 求解、仿真、判据 |
+| 计算 | trace-service | 求解、仿真、判据 |
 | 展示 | iframe 面板（`.eext` 内） | 余量、曲线、候选 |
 | 大脑 | AI | 需求、取舍、解释、调工具 |
 
@@ -71,18 +71,18 @@
 ## 5. 面板通道（v0.7 面板 / v0.9 `.eext`）
 
 ```
-[iframe /panel/] ──WS /ws?token=…──> [design-service] ──> 求解器 / 参数表 / ngspice
+[iframe /panel/] ──WS /ws?token=…──> [trace-service] ──> 求解器 / 参数表 / ngspice
        │                └── POST /api/analyze|catalog|xcheck
        └── 只读 + 发意图；没有任何 eda.* 调用
 ```
 
 - 面板是静态资源，由同一个服务在 `/panel/` 提供；服务只绑 `127.0.0.1`；
-- 数据端点要 `Authorization: Bearer <token>`（`EDA_DESIGN_TOKEN`）；**WS 用 `?token=`**，
+- 数据端点要 `Authorization: Bearer <token>`（`TRACE_TOKEN`）；**WS 用 `?token=`**，
   因为浏览器 `new WebSocket()` 不能设 header（静态资源本身不含数据，不鉴权）；
 - 一条常驻 WS 承载"改参数 → 回状态"，带请求 id；SPICE 对拍走 `POST /api/xcheck`，
   不占住 WS（对拍 46ms，但拓扑变大后可能到秒级）；
 - 面板只读 + 发意图，**不直接调 `eda.*` 写接口**（ADR-001/ADR-020）；
-- 宿主接线（v0.9）：`bin/eda-design eext` 生成 `dist/eda-design-panel-<版本>.eext`。
+- 宿主接线（v0.9）：`bin/trace eext` 生成 `dist/trace-panel-<版本>.eext`。
   入口只做三件事：读 `/health`、校验扩展与服务同版、`openIFrame("/iframe/panel.html", 1180, 760, …)`。
 - 面板前端**内联**在 `iframe/panel.html` 里（宿主的 iframe 页是 blob，与编辑器同源）：
   实测目标宿主**不绘制跨源 iframe**（同源 srcdoc 正常、127.0.0.1 与 https 跨源都空白，
@@ -97,7 +97,7 @@
   出现 `sch_*`/`pcb_*` 等写接口即失败；zip 固定时间戳与顺序，同源码 → 同 sha256（ADR-022）。
 
 实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）；
-`.eext` 为 23010 字节，sha256 `cf372964…`（v0.12.0，见实施记录）。
+`.eext` 为 23019 字节，sha256 `bf6616de…`（v0.13.0，见实施记录；发布物在 `trace/releases/`）。
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 
@@ -123,31 +123,31 @@
 
 | 环节 | 谁做 | 产物 |
 |---|---|---|
-| 设计网表 | `eda-design layout`（rc_lpf / divider / sallen_key） | `out/layout/<名>/plan.json`（求解结果/器件/网络/板外边界/位号避让） |
+| 设计网表 | `trace layout`（rc_lpf / divider / sallen_key） | `out/layout/<名>/plan.json`（求解结果/器件/网络/板外边界/位号避让） |
 | playbook | 同上（纯函数） | `playbook.json`（guard → place → connect → save → verify） |
 | 执行 | `easyeda sch apply` | checkpoint + 每步 geometryGuard |
-| 对账 | `eda-design reconcile --plan` | 8 条判据 + 差异列表 + 报告节 |
+| 对账 | `trace reconcile --plan` | 8 条判据 + 差异列表 + 报告节 |
 
 ```bash
 # 只出计划，不写画布（默认）
-bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
 
 # 分压：两颗电阻都要绑定真实料，值原样使用
-bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
+bin/trace layout --topo divider --vin 5 --vout 3.4 --rl 1M \
     --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
 
 # Sallen-Key：5 器件 / 6 网络（四颗无源件 + 运放芯片库条目）
-bin/eda-design layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
+bin/trace layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
     --vout-pk 1 --r1-part C23008 --r2-part C23008 \
     --c1-part C84723 --c2-part C1613 --opamp-part C398358 \
     --page <空页> --apply --report sk_s5
 
 # 写画布 + 立刻回读对账（写后必须回读）
-bin/eda-design layout ... --page RC_LPF_S3 --apply --report s3_rc
+bin/trace layout ... --page RC_LPF_S3 --apply --report s3_rc
 
 # 之后随时可重核对（不重新求解，用计划里的设计网表）
-bin/eda-design reconcile --plan out/layout/s3_rc/plan.json
+bin/trace reconcile --plan out/layout/s3_rc/plan.json
 ```
 
 四条实现上的硬规则：

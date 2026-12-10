@@ -1,0 +1,11 @@
+# 构建/生成物（要发布的 .eext 走 releases/ 并提交）
+out/
+dist/
+.easyeda/
+
+# Python
+__pycache__/
+*.pyc
+
+# 本地解包的 ngspice（tools/fetch_ngspice.sh 可重建）
+.tools/
