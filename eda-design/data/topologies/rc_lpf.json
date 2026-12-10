@@ -1,0 +1,85 @@
+{
+  "id": "topo.rc_lpf_1st",
+  "kind": "topology",
+  "title": "一阶 RC 低通",
+  "ports": [
+    {
+      "name": "IN",
+      "type": "analog",
+      "role": "source",
+      "z": "rs"
+    },
+    {
+      "name": "OUT",
+      "type": "analog",
+      "role": "load",
+      "z": "rl"
+    },
+    {
+      "name": "GND",
+      "type": "ground"
+    }
+  ],
+  "variables": {
+    "R": {
+      "unit": "ohm",
+      "range": [
+        10,
+        1000000
+      ],
+      "series": "E96"
+    },
+    "C": {
+      "unit": "F",
+      "range": [
+        1e-10,
+        1e-05
+      ],
+      "series": "E12"
+    }
+  },
+  "spec": {
+    "fc": "Hz",
+    "rs": "ohm",
+    "rl": "ohm"
+  },
+  "models": [
+    {
+      "name": "fc",
+      "expr": "(Rs+R+Rl)/(2*pi*(Rs+R)*Rl*C)",
+      "note": "Rl=inf 时退化为 1/(2*pi*(Rs+R)*C)"
+    },
+    {
+      "name": "dc_gain",
+      "expr": "Rl/(Rs+R+Rl)"
+    },
+    {
+      "name": "H",
+      "expr": "Zp/(Rs+R+Zp), Zp=Rl/(1+j*2*pi*f*Rl*C)"
+    }
+  ],
+  "requirements": {},
+  "validity": {
+    "f_max_hz": 100000,
+    "rules": [
+      "Rl >= 10*(Rs+R)，否则直流增益与 fc 都被负载拉偏",
+      "Rs <= R/10，否则源阻抗参与决定 fc"
+    ],
+    "assumptions": [
+      "集总参数",
+      "无寄生并联电容",
+      "线性时不变"
+    ]
+  },
+  "tradeoffs": {
+    "parts": 2,
+    "sensitivity": "fc ∝ 1/((Rs+R)·C)",
+    "tolerance": "±10% C → ±10% fc"
+  },
+  "known_issues": [
+    "忽略源/负载阻抗时 fc 偏低",
+    "高阻节点易受干扰"
+  ],
+  "maturity": "golden",
+  "maturity_note": "解析 + ngspice AC/瞬态对拍通过"
+}

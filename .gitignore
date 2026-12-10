@@ -1,0 +1,14 @@
+# 本地解包的工具（tools/fetch_ngspice.sh 可重建）
+.tools/
+
+# 生成物
+out/
+.easyeda/
+easyeda-demo/
+
+# Python
+__pycache__/
+*.pyc
+
+# 编辑器/系统
+.DS_Store

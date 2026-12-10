@@ -1,0 +1,105 @@
+"""电阻分压：求解 + 负载误差 + 功耗判定。
+
+    VIN --[R1]--+--[R2]-- GND
+                |
+              (VOUT) --[RL]-- GND（可选）
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from .. import series as es
+from ..units import fmt
+
+
+@dataclass
+class DividerResult:
+    R1: float
+    R2: float
+    vin: float
+    vout_target: float
+    vout_actual: float
+    rl: float
+    i_divider_a: float
+    p_divider_w: float
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    feasibility: str = "ok"
+    source: str = "analytic:vout=vin*R2'/(R1+R2'), R2'=R2||RL"
+
+    def to_dict(self) -> dict:
+        return {
+            "topology": "divider",
+            "R1": self.R1, "R2": self.R2,
+            "R1_human": fmt(self.R1, "Ω"), "R2_human": fmt(self.R2, "Ω"),
+            "vin": self.vin, "vout_target": self.vout_target,
+            "vout_actual": self.vout_actual,
+            "vout_error_pct": 100 * (self.vout_actual - self.vout_target) / self.vout_target,
+            "rl_ohm": None if math.isinf(self.rl) else self.rl,
+            "i_divider_ma": self.i_divider_a * 1e3,
+            "p_divider_mw": self.p_divider_w * 1e3,
+            "feasibility": self.feasibility,
+            "warnings": self.warnings, "errors": self.errors,
+            "source": self.source,
+        }
+
+
+def solve(vin: float, vout: float, r_total: float | None = None,
+          i_ma: float | None = None, rl: float = math.inf,
+          r_series: str = "E96", p_max_w: float | None = None) -> DividerResult:
+    if not (0 < vout < vin):
+        raise ValueError("要求 0 < vout < vin")
+    if r_total is None:
+        if i_ma is None:
+            raise ValueError("r_total 与 i_ma 至少给一个")
+        r_total = vin / (i_ma * 1e-3)
+
+    k = vout / vin
+    warnings: list[str] = []
+    errors: list[str] = []
+
+    nominal_r2 = r_total * k
+    best: tuple[float, float, float, float] | None = None  # (|err|, R1, R2, p)
+    for R2 in es.candidates(nominal_r2 / 3, nominal_r2 * 3, r_series):
+        R1 = es.nearest(R2 * (1 - k) / k, r_series)
+        if R1 <= 0:
+            continue
+        r2p = R2 if math.isinf(rl) else (R2 * rl) / (R2 + rl)
+        v_act = vin * r2p / (R1 + r2p)
+        err = abs(v_act - vout) / vout
+        p = vin * vin / (R1 + R2)
+        if best is None or err < best[0] - 1e-12 or (abs(err - best[0]) <= 1e-12 and p < best[3]):
+            best = (err, R1, R2, p)
+
+    if best is None:
+        return DividerResult(
+            R1=float("nan"), R2=float("nan"), vin=vin, vout_target=vout,
+            vout_actual=float("nan"), rl=rl, i_divider_a=float("nan"),
+            p_divider_w=float("nan"),
+            errors=["在给定 R 范围内无解"], feasibility="infeasible",
+        )
+
+    _, R1, R2, p = best
+    r2p = R2 if math.isinf(rl) else (R2 * rl) / (R2 + rl)
+    v_act = vin * r2p / (R1 + r2p)
+    i_div = vin / (R1 + R2)
+
+    rel = abs(v_act - vout) / vout
+    if rel > 0.005:
+        warnings.append(f"取整+负载后输出偏差 {rel*100:.2f}%（>0.5%）")
+    if not math.isinf(rl):
+        i_load = v_act / rl
+        if i_load > 0.1 * i_div:
+            warnings.append(
+                f"负载电流 {i_load*1e3:.3g}mA 超过分压电流 {i_div*1e3:.3g}mA 的 10%："
+                "R2 被负载旁路，输出会明显偏低"
+            )
+    if p_max_w is not None and p > p_max_w:
+        warnings.append(f"分压支路功耗 {p*1e3:.3g}mW 超过上限 {p_max_w*1e3:.3g}mW")
+
+    return DividerResult(R1=R1, R2=R2, vin=vin, vout_target=vout,
+                         vout_actual=v_act, rl=rl, i_divider_a=i_div,
+                         p_divider_w=p, warnings=warnings, errors=errors,
+                         feasibility="warn" if warnings else "ok")

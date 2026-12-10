@@ -1,0 +1,81 @@
+{
+  "id": "topo.divider",
+  "kind": "topology",
+  "title": "电阻分压",
+  "ports": [
+    {
+      "name": "VIN",
+      "type": "power",
+      "role": "in"
+    },
+    {
+      "name": "VOUT",
+      "type": "analog",
+      "role": "out",
+      "z": "rl"
+    },
+    {
+      "name": "GND",
+      "type": "ground"
+    }
+  ],
+  "variables": {
+    "R1": {
+      "unit": "ohm",
+      "range": [
+        10,
+        1000000
+      ],
+      "series": "E96"
+    },
+    "R2": {
+      "unit": "ohm",
+      "range": [
+        10,
+        1000000
+      ],
+      "series": "E96"
+    }
+  },
+  "spec": {
+    "vin": "V",
+    "vout": "V",
+    "i_ma": "mA",
+    "rl": "ohm"
+  },
+  "models": [
+    {
+      "name": "vout",
+      "expr": "vin*R2'/(R1+R2'), R2'=R2||Rl"
+    },
+    {
+      "name": "i_div",
+      "expr": "vin/(R1+R2)"
+    },
+    {
+      "name": "p_div",
+      "expr": "vin^2/(R1+R2)"
+    }
+  ],
+  "requirements": {},
+  "validity": {
+    "rules": [
+      "负载电流 <= 10% 分压电流，否则 R2 被旁路、输出明显偏低"
+    ],
+    "assumptions": [
+      "电阻为理想线性元件",
+      "无温度漂移修正"
+    ]
+  },
+  "tradeoffs": {
+    "parts": 2,
+    "sensitivity": "vout ∝ R2/(R1+R2)",
+    "tolerance": "±1% 电阻 → 约 ±2% 比值"
+  },
+  "known_issues": [
+    "高阻分压对 ADC 采样时间不友好",
+    "功耗与阻抗是一对矛盾"
+  ],
+  "maturity": "golden",
+  "maturity_note": "解析 + ngspice 工作点对拍通过"
+}

@@ -1,0 +1,6 @@
+out/
+__pycache__/
+*.pyc
+.easyeda/
+# 本地解包的 ngspice（tools/fetch_ngspice.sh 可重建）
+.tools/

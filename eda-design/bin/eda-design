@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# eda-design 启动器：不依赖安装，直接把 service/ 加进 PYTHONPATH
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$ROOT/service${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m eda_design.cli "$@"
