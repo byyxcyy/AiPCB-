@@ -68,11 +68,24 @@
 > 平台自带的 `sch netlist --type spice` 仍不可用（三种格式都 no file），
 > 所以"导出路径"没有接上，但"仿真的是画布那张图"这一目标已经用 ② 达到。
 
-## 5. 面板通道
+## 5. 面板通道（v0.7 已实现）
 
-- 面板（iframe）↔ 服务：WebSocket，`127.0.0.1:8765`，`Authorization: Bearer <token>`；
-- 不裸开 `0.0.0.0`；token 由 `EDA_DESIGN_TOKEN` 环境变量提供；
-- 面板只读 + 发意图（`POST /solve`、`POST /simulate`），不直接调 `eda.*` 写接口。
+```
+[iframe /panel/] ──WS /ws?token=…──> [design-service] ──> 求解器 / 参数表 / ngspice
+       │                └── POST /api/analyze|catalog|xcheck
+       └── 只读 + 发意图；没有任何 eda.* 调用
+```
+
+- 面板是静态资源，由同一个服务在 `/panel/` 提供；服务只绑 `127.0.0.1`；
+- 数据端点要 `Authorization: Bearer <token>`（`EDA_DESIGN_TOKEN`）；**WS 用 `?token=`**，
+  因为浏览器 `new WebSocket()` 不能设 header（静态资源本身不含数据，不鉴权）；
+- 一条常驻 WS 承载"改参数 → 回状态"，带请求 id；SPICE 对拍走 `POST /api/xcheck`，
+  不占住 WS（对拍 46ms，但拓扑变大后可能到秒级）；
+- 面板只读 + 发意图，**不直接调 `eda.*` 写接口**（ADR-001/ADR-020）；
+- 宿主接线：`bin/eda-design panel` 打印 `eda.sys_IFrame.openIFrame(iframeHtml, 1180, 760, …)` 片段；
+  本版还不是 `.eext`。
+
+实测：服务端 analyze p50 5.0ms / p95 5.4ms；WS 往返 9.7–11ms；浏览器内更新 43–50ms（去抖 180ms）。
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 

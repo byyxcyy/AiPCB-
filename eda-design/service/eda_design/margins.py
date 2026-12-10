@@ -1,0 +1,317 @@
+"""余量榜：把"判据"变成"离失败还有多远"。
+
+面板的第一屏不是波形，而是**危险度排序**：哪条判据最先被触碰、还差多少。
+这里只做纯计算，不碰 HTTP / DOM，所以每条余量都能被单测钉住。
+
+三种口径必须分开（与 ADR-014 一致）：
+
+- ``hard``：代码里会报错/警告的判据（负载旁路、源阻抗、fc 偏差、增益、有效域）；
+- ``experience``：工程经验带（耐压降额、分压功耗、ADC 阻抗），**不是**厂商判据；
+- ``info``：缺工作点/缺数据，只陈述事实，不给"通过"。
+
+``margin_frac`` 的定义统一为：**1 = 恰好压在限值上，0 = 余量用尽，<0 = 已越限**。
+但"多小的余量算紧张"必须按量纲分别定义（``warn_frac``）：
+增益 0.9989 离 0.95 只差 5%，并不紧张；而 fc 偏差用掉 80% 预算就该报警。
+用一个全局阈值会把正常设计吓成红色——那是另一种"假信号"。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+# 分压功耗与源阻抗的参考带：0603 电阻 1/10 W、ADC 采样友好的上限。
+# 它们在报告里标成 experience，不冒充厂商判据。
+DIVIDER_P_MAX_W = 0.1
+DIVIDER_R_MAX_OHM = 100e3
+
+# 电容耐压按 50% 降额（工程惯例，不是厂商规则）
+DERATING_FACTOR = 2.0
+
+
+@dataclass
+class Margin:
+    id: str
+    label: str
+    group: str
+    actual: float
+    limit: float
+    direction: str          # "min"：actual 必须 ≥ limit；"max"：必须 ≤ limit
+    unit: str
+    display: str
+    limit_display: str
+    margin_frac: float
+    severity: str           # fail | warn | ok | info
+    kind: str               # hard | experience | info
+    why: str
+    source: str
+    warn_frac: float = 0.25  # 余量低于它算"余量不足"（按各判据的量纲调）
+    details: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "label": self.label, "group": self.group,
+            "actual": self.actual, "limit": self.limit,
+            "direction": self.direction, "unit": self.unit,
+            "display": self.display, "limit_display": self.limit_display,
+            "margin_frac": self.margin_frac, "severity": self.severity,
+            "kind": self.kind, "why": self.why, "source": self.source,
+            "warn_frac": self.warn_frac, "details": self.details,
+        }
+
+
+def _severity(margin: float, warn_frac: float = 0.25) -> str:
+    if margin < 0:
+        return "fail"
+    if margin < warn_frac:
+        return "warn"
+    return "ok"
+
+
+def _ratio_margin(actual: float, limit: float, direction: str) -> float:
+    """归一化余量：min → actual/limit - 1；max → 1 - actual/limit。"""
+    if limit == 0:
+        return math.inf
+    if direction == "min":
+        return actual / limit - 1.0
+    return 1.0 - actual / limit
+
+
+def _mk(id: str, label: str, group: str, actual: float, limit: float,
+        direction: str, unit: str, display: str, limit_display: str,
+        warn_frac: float, kind: str, why: str, source: str,
+        details: dict | None = None, margin_frac: float | None = None) -> Margin:
+    m = _ratio_margin(actual, limit, direction) if margin_frac is None else margin_frac
+    return Margin(
+        id=id, label=label, group=group, actual=actual, limit=limit,
+        direction=direction, unit=unit, display=display,
+        limit_display=limit_display, margin_frac=m,
+        severity=_severity(m, warn_frac), kind=kind, why=why, source=source,
+        warn_frac=warn_frac, details=details or {})
+
+
+def _ohm(v: float) -> str:
+    from .units import fmt
+    return fmt(v, "Ω")
+
+
+def _hz(v: float) -> str:
+    from .units import fmt
+    return fmt(v, "Hz")
+
+
+def _rated_voltage(rec) -> float | None:
+    import re
+    text = str((getattr(rec, "conditions", None) or {}).get("voltage_rating") or "")
+    m = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)", text)
+    return float(m.group(1)) if m else None
+
+
+def _bound(parts: list[dict], role: str) -> dict | None:
+    return next((p for p in parts if p.get("role") == role), None)
+
+
+def for_rc_lpf(result: dict, mc: dict | None, parts: list[dict],
+               bias: dict | None, topo_meta: dict) -> list[Margin]:
+    R = float(result["R"])
+    rs = float(result["rs_ohm"])
+    rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+    fc_act = float(result["fc_actual_hz"])
+    fc_t = float(result["fc_target_hz"])
+    gain = float(result["dc_gain"])
+    bound = bool(parts)
+    out: list[Margin] = []
+
+    # 1) 负载旁路：Rl >= 10(Rs+R)
+    if math.isinf(rl):
+        out.append(_mk(
+            "load", "负载旁路", "阻抗", actual=math.inf, limit=1.0, direction="min",
+            unit="×", display="∞（无负载 Rl=inf）", limit_display="≥ 1×",
+            warn_frac=0.25, kind="hard",
+            why="负载与 RC 并联，会把极点往前推、把直流增益拉低",
+            source="validity: Rl >= 10*(Rs+R)", margin_frac=1.0))
+    else:
+        ratio = rl / (10 * (rs + R))
+        out.append(_mk(
+            "load", "负载旁路", "阻抗", actual=ratio, limit=1.0, direction="min",
+            unit="×", display=f"Rl/(10(Rs+R)) = {ratio:.3g}×",
+            limit_display="≥ 1×", warn_frac=0.25, kind="hard",
+            why="负载与 RC 并联，会把极点往前推、把直流增益拉低",
+            source="validity: Rl >= 10*(Rs+R)",
+            details={"ratio": ratio, "rl_ohm": rl, "gain": gain}))
+
+    # 2) 源阻抗：Rs <= R/10
+    if rs <= 0:
+        out.append(_mk(
+            "source", "源阻抗占比", "阻抗", actual=0.0, limit=R / 10, direction="max",
+            unit="Ω", display="Rs = 0Ω（无源阻抗）", limit_display=f"≤ {_ohm(R/10)}",
+            warn_frac=0.1, kind="hard",
+            why="源阻抗与 R 串联，参与决定 fc；理想源下这一项不存在",
+            source="validity: Rs <= R/10", margin_frac=1.0))
+    else:
+        ratio = rs / (R / 10)
+        out.append(_mk(
+            "source", "源阻抗占比", "阻抗", actual=rs, limit=R / 10, direction="max",
+            unit="Ω", display=f"Rs = {_ohm(rs)}（占 R/10 的 {ratio*100:.1f}%）",
+            limit_display=f"≤ {_ohm(R/10)}", warn_frac=0.1, kind="hard",
+            why="源阻抗与 R 串联，参与决定 fc；超过 R/10 后 fc 由它主导",
+            source="validity: Rs <= R/10", details={"ratio": ratio}))
+
+    # 3) fc 相对目标
+    fc_limit = 2.0 if bound else 10.0
+    err = abs(100.0 * (fc_act - fc_t) / fc_t)
+    out.append(_mk(
+        "fc", "fc 偏离目标", "指标", actual=err, limit=fc_limit, direction="max",
+        unit="%", display=f"|Δfc| = {err:.2f}%", limit_display=f"≤ {fc_limit:g}%",
+        warn_frac=0.5, kind="hard",
+        why=("绑定真实料后值不可再取整，2% 是「这颗料能不能用」的线"
+             if bound else "自由选值时 E 系列取整的量化误差，10% 是兜底线"),
+        source="ADR-010（绑定料值原样使用）/ rc_lpf 取整判据",
+        details={"fc_target_hz": fc_t, "fc_actual_hz": fc_act}))
+
+    # 4) 直流增益
+    out.append(_mk(
+        "gain", "直流增益", "指标", actual=gain, limit=0.95, direction="min",
+        unit="", display=f"H0 = {gain:.4f}", limit_display="≥ 0.95",
+        warn_frac=0.01, kind="hard",
+        why="负载分压会让通带增益下降；0.95 是「基本无衰减」的工程线",
+        source="rc_lpf 偏好带：gain < 0.95 计入代价"))
+
+    # 5) 容差带是否仍在目标 ±10% 内（用 MC 的 p5/p95，而不是四角包络）
+    if mc and mc.get("fc_p05_hz"):
+        # 容差预算 ±15%：比"目标 ±10%"宽，是因为 ±10% 电容本身就会把
+        # p5–p95 顶到 ±9% 附近；用 ±10% 当预算会让正常设计永远"失败"。
+        # 这是工程预算，不是厂商判据，所以在 why/source 里写明。
+        lo_t, hi_t = 0.85 * fc_t, 1.15 * fc_t
+        p5, p95 = float(mc["fc_p05_hz"]), float(mc["fc_p95_hz"])
+        slack = min(p5 - lo_t, hi_t - p95)
+        out.append(_mk(
+            "band", "容差带覆盖", "容差", actual=slack, limit=0.0, direction="min",
+            unit="Hz", display=f"p5–p95 = {_hz(p5)}–{_hz(p95)}",
+            limit_display=f"目标 ±15%（容差预算）= {_hz(lo_t)}–{_hz(hi_t)}",
+            warn_frac=0.2, kind="hard", margin_frac=slack / (0.15 * fc_t),
+            why="名义值命中不等于批次能命中；容差带越界说明换料或收紧容差",
+            source=(f"Monte Carlo n={mc.get('n')}，分布：{mc.get('note', '未知')}"),
+            details={"p05_hz": p5, "p95_hz": p95, "lo_hz": lo_t, "hi_hz": hi_t,
+                     "spread_pct": mc.get("spread_pct")}))
+
+    # 6) 耐压降额（需要偏压工作点与料号）
+    c_part = _bound(parts, "C")
+    if c_part and bias and bias.get("voltage_v") is not None:
+        from .params import ParamTable
+        rec = ParamTable().get(c_part["lcsc"])
+        rated = _rated_voltage(rec) if rec else None
+        v = float(bias["voltage_v"])
+        if rated is None:
+            out.append(_mk(
+                "derating", "耐压降额", "降额", actual=math.nan, limit=DERATING_FACTOR,
+                direction="min", unit="×", display="额定电压未知",
+                limit_display="≥ 2× 工作点", warn_frac=0.2, kind="info",
+                margin_frac=0.0, why="没有额定电压就无法判断降额",
+                source="参数表 conditions.voltage_rating"))
+        else:
+            ratio = rated / (DERATING_FACTOR * v)
+            out.append(_mk(
+                "derating", "耐压降额", "降额", actual=ratio, limit=1.0, direction="min",
+                unit="×", display=f"{rated:g}V / (2×{v:g}V) = {ratio:.2f}×",
+                limit_display="≥ 1×（即额定 ≥ 2×工作点）",
+                warn_frac=0.2, kind="experience",
+                why="陶瓷电容的实际耐压与介质有关；50% 降额是经验规则，不是厂商判据",
+                source="工程经验：Vrated ≥ 2×Vbias（50% 降额）",
+                details={"rated_v": rated, "bias_v": v}))
+
+    # 7) 模型有效域
+    f_max = float((topo_meta.get("validity") or {}).get("f_max_hz") or 0) or None
+    if f_max:
+        out.append(_mk(
+            "validity", "模型有效域", "有效域", actual=fc_act, limit=f_max,
+            direction="max", unit="Hz", display=f"fc = {_hz(fc_act)}",
+            limit_display=f"≤ f_max = {_hz(f_max)}", warn_frac=0.5, kind="hard",
+            why="超出集总参数模型的频率上限后，解析结果不再可信",
+            source="topology.validity.f_max_hz"))
+
+    return _rank(out)
+
+
+def for_divider(result: dict, mc: dict | None, parts: list[dict],
+                bias: dict | None, topo_meta: dict) -> list[Margin]:
+    R1, R2 = float(result["R1"]), float(result["R2"])
+    vin = float(result["vin"])
+    vout = float(result["vout_actual"])
+    vout_t = float(result["vout_target"])
+    rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+    i_div = float(result["i_divider_ma"])
+    p_mw = float(result["p_divider_mw"])
+    bound = bool(parts)
+    out: list[Margin] = []
+
+    lim = 2.0 if bound else 0.5
+    err = abs(100.0 * (vout - vout_t) / vout_t)
+    out.append(_mk(
+        "vout", "输出偏差", "指标", actual=err, limit=lim, direction="max",
+        unit="%", display=f"|ΔVout| = {err:.2f}%", limit_display=f"≤ {lim:g}%",
+        warn_frac=0.5, kind="hard",
+        why=("绑定真实料后值不可再取整，2% 是「这颗料能不能用」的线"
+             if bound else "自由选值时 E96 取整 + 负载误差的兜底线"),
+        source="ADR-010 / divider 取整判据",
+        details={"vout_target_v": vout_t, "vout_actual_v": vout}))
+
+    if math.isinf(rl):
+        out.append(_mk(
+            "load", "负载旁路", "阻抗", actual=0.0, limit=0.1, direction="max",
+            unit="×", display="∞（无负载 Rl=inf）", limit_display="负载电流 ≤ 10% 分压电流",
+            warn_frac=0.25, kind="hard", margin_frac=1.0,
+            why="负载会与 R2 并联，把输出拉低",
+            source="validity: 负载电流 <= 10% 分压电流"))
+    else:
+        i_load = vout / rl * 1e3
+        ratio = i_load / i_div if i_div else 0.0
+        out.append(_mk(
+            "load", "负载旁路", "阻抗", actual=ratio, limit=0.1, direction="max",
+            unit="×", display=f"负载/分压电流 = {ratio*100:.1f}%",
+            limit_display="≤ 10%", warn_frac=0.25, kind="hard",
+            why="负载与 R2 并联，电流占比超过 10% 后输出明显偏低",
+            source="validity: 负载电流 <= 10% 分压电流",
+            details={"i_load_ma": i_load, "i_divider_ma": i_div}))
+
+    out.append(_mk(
+        "power", "分压支路功耗", "降额", actual=p_mw, limit=DIVIDER_P_MAX_W * 1e3,
+        direction="max", unit="mW", display=f"P = {p_mw:.3g}mW",
+        limit_display=f"≤ {DIVIDER_P_MAX_W*1e3:.0f}mW（0603 1/10W 参考）",
+        warn_frac=0.2, kind="experience",
+        why="功耗与阻抗是一对矛盾：阻值越小越抗干扰，但功耗越大",
+        source="工程经验：0603 厚膜 1/10W，按满额参考（未计温度降额）",
+        details={"p_mw": p_mw}))
+
+    r_sum = R1 + R2
+    out.append(_mk(
+        "impedance", "源阻抗上限", "阻抗", actual=r_sum, limit=DIVIDER_R_MAX_OHM,
+        direction="max", unit="Ω", display=f"R1+R2 = {_ohm(r_sum)}",
+        limit_display=f"≤ {_ohm(DIVIDER_R_MAX_OHM)}（ADC 友好参考）",
+        warn_frac=0.2, kind="experience",
+        why="高阻分压对 ADC 采样时间不友好（known_issues）",
+        source="拓扑 known_issues；100kΩ 是经验参考，不是硬判据"))
+
+    return _rank(out)
+
+
+def _rank(items: list[Margin]) -> list[Margin]:
+    order = {"fail": 0, "warn": 1, "ok": 2, "info": 3}
+    return sorted(items, key=lambda x: (order.get(x.severity, 9), x.margin_frac))
+
+
+def summarize(items: list[Margin]) -> dict:
+    fails = [x for x in items if x.severity == "fail"]
+    warns = [x for x in items if x.severity == "warn"]
+    if fails:
+        headline = f"{len(fails)} 条已越限：" + "、".join(x.label for x in fails)
+    elif warns:
+        headline = f"{len(warns)} 条余量不足：" + "、".join(x.label for x in warns)
+    else:
+        headline = "全部判据有余量"
+    return {
+        "fail": len(fails), "warn": len(warns),
+        "ok": sum(1 for x in items if x.severity == "ok"),
+        "info": sum(1 for x in items if x.severity == "info"),
+        "headline": headline,
+    }

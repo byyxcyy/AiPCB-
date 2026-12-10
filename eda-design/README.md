@@ -6,7 +6,7 @@
 一条原则贯穿全部实现：**"判据通过"只说明在判据的定义下没超限，不等于整机正确**。
 所以每个结论都带来源、条件与未覆盖项，失败就报错，不写成"大致一致"。
 
-## 现在的形态（v0.6，可跑）
+## 现在的形态（v0.7，可跑）
 
 ```
 eda-design/
@@ -31,9 +31,13 @@ eda-design/
 │  ├─ canvas.py              easyeda CLI 薄封装（防串页、工具失败≠通过）
 │  ├─ reconcile.py           落图对账：8 条判据，画布 vs 设计网表
 │  ├─ report.py              设计报告（每数字带公式/来源/对拍/对账结论）
-│  ├─ server.py              本地 HTTP（/health /solve /simulate /xcheck）
-│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / doctor / serve
-└─ service/tests/            回归测试（146 个；无 ngspice/EDA 时相关集成测试自动跳过）
+│  ├─ server.py              本地 HTTP/WS（/panel /ws /api/*；旧 /solve /simulate /xcheck 保留）
+│  ├─ ws.py                  标准库 WebSocket：握手/帧/分片/ping/close（无第三方依赖）
+│  ├─ margins.py             余量榜：判据 → 归一化余量 + 每判据的警戒阈值
+│  ├─ panel.py               面板状态：求解+扫频+MC+余量+候选+溯源（复用 CLI 编排）
+│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / doctor / serve
+├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
+└─ service/tests/            回归测试（182 个；无 ngspice/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -69,8 +73,10 @@ bin/eda-design simulate --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
   --r-part C21190 --c-part C19702 --bias-v 5 --mc 300 --report bias_demo
 bin/eda-design params bias C19702 --voltage 5 --temp 85   # 温度≠曲线条件 → 不可评估
 
-# 起服务（给 iframe 面板 / 外部工具）
+# 阶段 4：面板（起服务 → 打印 iframe 地址与宿主片段 → 延迟实测）
 bin/eda-design serve --port 8765
+bin/eda-design panel                       # http://127.0.0.1:8765/panel/ + openIFrame 片段
+bin/eda-design panel --bench               # analyze × 20 的 p50/p95（预算 300ms）
 curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
@@ -129,6 +135,8 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | 悬空引脚 ≠ 0 | `mismatch`（独立判据，不混进 `pin_net`） |
 | `sch check` 电气类计数非 0 | `mismatch`；marker-overlap 等版式项只提示，不判失败 |
 | 回读文档 ≠ 目标页 / 无料号 / 工具失败 | 退出码 3 或 2，**不写成通过** |
+| 余量榜：hard 判据越限 | 红色并排在榜首；experience 项标"经验"，不冒充电气判据 |
+| 候选：参数表无价格/库存 | 不编价差，只给 Δfc / ΔVout；缺偏压曲线的料显式排除 |
 
 ## 与 EDA 的接线（v0.6：两条 deck 路径）
 
@@ -155,7 +163,9 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
-| 版本 | `__version__ = 0.6.0`；`doctor` 一次列出依赖、数据、容差覆盖、偏压曲线、EDA 与 ngspice 可用性 |
+| 面板 | 还不是 `.eext`（用 `panel` 打印的片段打开）；不监听画布事件；分压无 MC/容差带 |
+| 面板依赖 | 需要本机 `serve` 在跑；静态资源公开、数据端点要 token |
+| 版本 | `__version__ = 0.7.0`；`doctor` 一次列出依赖、数据、容差覆盖、偏压曲线、EDA 与 ngspice 可用性 |
 
 ## 路线
 
@@ -167,7 +177,9 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
   C14663（YAGEO）无结构化源，审计显式保留缺口
 - [x] v0.6 补五个缺口：`--bias-v` 显式工作点、`tolerance_dist` 分布、分压落图、
   画布 deck + `--from-canvas`、C14663 核查结论入审计（仍"未评估"）
-- [ ] 阶段 4：iframe 面板（余量榜 / 曲线 / 候选替换 / 溯源），事件去抖 + 增量重算
+- [x] v0.7 阶段 4：iframe 面板（余量榜 / 曲线 / 候选替换 / 溯源），去抖 180ms + 请求 id；
+  服务端 calculate p50 5.0ms，浏览器内更新 43–50ms（预算 300ms）
+- [ ] 面板打包成最小 `.eext`（浮窗 + 版本门禁 + 只读通道）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）
 - [ ] 非线性/开关拓扑（二极管、MOS、LDO）——扩库后复用同一套对拍

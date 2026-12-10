@@ -1,6 +1,15 @@
-"""本地 HTTP 服务：给 iframe 面板和外部工具用。
+"""本地 HTTP / WebSocket 服务：给 iframe 面板和外部工具用。
 
-安全默认：只绑 127.0.0.1，可选 token（Authorization: Bearer）。
+安全默认（ADR-020）：
+- 只绑 127.0.0.1；
+- 数据端点要 ``Authorization: Bearer <token>``（或面板的 ``?token=``）；
+- 静态资源只从 ``panel/`` 目录读，路径越界一律 404；
+- 浏览器能拿到的只有"读 + 算"，没有任何写画布的通道。
+
+两条通道分工：
+- ``POST /api/*``：一次性请求（含慢操作的 SPICE 对拍）；
+- ``WS /ws``：面板的常驻通道，改一个输入就发一条 ``update``，服务端算完回
+  ``state``。用 WS 而不是轮询，是为了"改参数 → 曲线"之间没有固定轮询间隔。
 """
 
 from __future__ import annotations
@@ -9,14 +18,35 @@ import json
 import math
 import os
 import tempfile
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
-from . import simulate, spice, xcheck
+from . import __version__, panel, simulate, spice, ws, xcheck
 from .topologies import get as get_topology
 from .units import parse
 
-VERSION = "0.3.0"
+VERSION = __version__
+PANEL_DIR = Path(__file__).resolve().parents[2] / "panel"
+
+_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+
+_CSP = ("default-src 'self'; "
+        "connect-src 'self' ws: wss:; "
+        "img-src 'self' data:; "
+        "style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
+        "base-uri 'none'; frame-ancestors *")
 
 
 def _num(value, default=None):
@@ -56,42 +86,140 @@ def _solve(payload: dict) -> dict:
     raise KeyError(topo)
 
 
+def _xcheck(payload: dict) -> dict:
+    res = _solve(payload)
+    with tempfile.TemporaryDirectory(prefix="eda-xcheck-") as td:
+        if payload["topo"] == "rc_lpf":
+            out = xcheck.run_rc_lpf(
+                res["R"], res["C"], res["rs_ohm"],
+                float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
+                fmin=float(payload.get("fmin", 10)),
+                fmax=float(payload.get("fmax", 1e6)),
+                ppd=int(payload.get("ppd", 10)),
+                esl=float(payload.get("esl", 0)),
+                do_tran=not payload.get("no_tran", False),
+                workdir=Path(td))
+        else:
+            out = xcheck.run_divider(
+                res["vin"], res["R1"], res["R2"],
+                float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
+                res["vout_actual"], workdir=Path(td))
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"eda-design/{VERSION}"
+    protocol_version = "HTTP/1.1"
 
-    def _send(self, code: int, obj: dict) -> None:
+    # ---- 基础响应 ----
+    def _send(self, code: int, obj: dict, extra: dict | None = None) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
-    def _auth_ok(self) -> bool:
+    def _send_file(self, path: Path) -> None:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            self._send(404, {"ok": False, "error": "not found"})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         _MIME.get(path.suffix.lower(), "application/octet-stream"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", _CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _auth_ok(self, query: dict | None = None) -> bool:
         token = os.environ.get("EDA_DESIGN_TOKEN")
         if not token:
             return True
-        return self.headers.get("Authorization") == f"Bearer {token}"
+        if self.headers.get("Authorization") == f"Bearer {token}":
+            return True
+        # 浏览器无法给 WebSocket 设 header：iframe 用 ?token= 传（仅本机）
+        if query is not None:
+            return (query.get("token") or [""])[0] == token
+        return False
 
+    def handle_one_request(self) -> None:
+        # 面板每改一次输入就发一条请求；客户端取消/断开是常态，
+        # 不该把半条请求的 traceback 打到服务端日志里。
+        try:
+            super().handle_one_request()
+        except (ConnectionResetError, BrokenPipeError):
+            self.close_connection = True
+
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+        if os.environ.get("EDA_DESIGN_DEBUG"):
+            super().log_message(fmt, *args)
+
+    # ---- GET ----
     def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/health":
+        url = urlparse(self.path)
+        query = parse_qs(url.query)
+        if url.path in ("/panel", "/panel/"):
+            self._send_file(PANEL_DIR / "index.html")
+            return
+        if url.path.startswith("/panel/"):
+            rel = url.path[len("/panel/"):]
+            target = (PANEL_DIR / rel).resolve()
+            try:
+                target.relative_to(PANEL_DIR.resolve())
+            except ValueError:
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            if target.is_file():
+                self._send_file(target)
+            else:
+                self._send(404, {"ok": False, "error": "not found"})
+            return
+        if url.path == "/api/catalog":
+            if not self._auth_ok():
+                self._send(401, {"ok": False, "error": "unauthorized"})
+                return
+            self._send(200, panel.catalog_endpoint())
+            return
+        if url.path == "/health":
             self._send(200, {"ok": True, "service": "eda-design", "version": VERSION,
-                             "topologies": ["rc_lpf", "divider"]})
+                             "topologies": ["rc_lpf", "divider"],
+                             "panel": "/panel/", "ws": "/ws"})
+            return
+        if url.path == "/ws":
+            self._ws(query)
             return
         self._send(404, {"ok": False, "error": "not found"})
 
+    # ---- POST ----
     def do_POST(self) -> None:  # noqa: N802
-        if not self._auth_ok():
+        url = urlparse(self.path)
+        if not self._auth_ok(parse_qs(url.query)):
             self._send(401, {"ok": False, "error": "unauthorized"})
             return
         length = int(self.headers.get("Content-Length", "0"))
-        payload = json.loads(self.rfile.read(length) or b"{}")
+        if length > 1 << 20:
+            self._send(413, {"ok": False, "error": "payload too large"})
+            return
+        raw = self.rfile.read(length) if length else b"{}"
         try:
-            if self.path == "/solve":
+            payload = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            self._send(400, {"ok": False, "error": "invalid json"})
+            return
+        try:
+            if url.path == "/solve":
                 self._send(200, {"ok": True, "result": _solve(payload)})
                 return
-            if self.path == "/simulate":
+            if url.path == "/simulate":
                 res = _solve(payload)
                 if payload["topo"] != "rc_lpf":
                     self._send(400, {"ok": False, "error": "simulate 目前只支持 rc_lpf"})
@@ -105,25 +233,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self._send(200, {"ok": True, "result": res, "sweep": sweep.to_dict()})
                 return
-            if self.path == "/xcheck":
-                res = _solve(payload)
-                with tempfile.TemporaryDirectory(prefix="eda-xcheck-") as td:
-                    if payload["topo"] == "rc_lpf":
-                        out = xcheck.run_rc_lpf(
-                            res["R"], res["C"], res["rs_ohm"],
-                            float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
-                            fmin=float(payload.get("fmin", 10)),
-                            fmax=float(payload.get("fmax", 1e6)),
-                            ppd=int(payload.get("ppd", 10)),
-                            esl=float(payload.get("esl", 0)),
-                            do_tran=not payload.get("no_tran", False),
-                            workdir=Path(td))
-                    else:
-                        out = xcheck.run_divider(
-                            res["vin"], res["R1"], res["R2"],
-                            float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
-                            res["vout_actual"], workdir=Path(td))
-                self._send(200, {"ok": True, "result": res, "xcheck": out})
+            if url.path == "/xcheck":
+                self._send(200, {"ok": True, "result": _solve(payload),
+                                 "xcheck": _xcheck(payload)})
+                return
+            if url.path == "/api/analyze":
+                self._send(200, panel.analyze(payload))
+                return
+            if url.path == "/api/catalog":
+                self._send(200, panel.catalog_endpoint())
+                return
+            if url.path == "/api/xcheck":
+                self._send(200, panel.run_xcheck(payload))
+                return
+            if url.path == "/api/bench":
+                self._send(200, {"ok": True,
+                                 **panel.bench(payload, int(payload.get("n", 20)))})
                 return
         except spice.SpiceMissing as exc:
             self._send(503, {"ok": False, "error": str(exc)})
@@ -136,8 +261,61 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(404, {"ok": False, "error": "not found"})
 
+    # ---- WebSocket ----
+    def _ws(self, query: dict) -> None:
+        if not self._auth_ok(query):
+            self._send(401, {"ok": False, "error": "unauthorized"})
+            return
+        if (self.headers.get("Upgrade") or "").lower() != "websocket":
+            self._send(400, {"ok": False, "error": "expected websocket upgrade"})
+            return
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key:
+            self._send(400, {"ok": False, "error": "missing Sec-WebSocket-Key"})
+            return
+        self.wfile.write(
+            ("HTTP/1.1 101 Switching Protocols\r\n"
+             "Upgrade: websocket\r\n"
+             "Connection: Upgrade\r\n"
+             f"Sec-WebSocket-Accept: {ws.accept_key(key)}\r\n\r\n").encode("ascii"))
+        self.wfile.flush()
+        self.close_connection = True
+        conn = ws.Connection(self.connection)
+
+        def on_text(text: str) -> str | None:
+            try:
+                msg = json.loads(text)
+            except json.JSONDecodeError:
+                return json.dumps({"type": "error", "error": "invalid json"},
+                                  ensure_ascii=False)
+            kind = msg.get("type")
+            mid = msg.get("id")
+            if kind == "ping":
+                return json.dumps({"type": "pong", "id": mid, "t": time.time()})
+            if kind in ("update", "analyze"):
+                payload = msg.get("payload") or {}
+                state = panel.analyze(payload)
+                return json.dumps({"type": "state", "id": mid, "state": state},
+                                  ensure_ascii=False)
+            if kind == "hello":
+                return json.dumps({"type": "hello", "version": VERSION,
+                                   "topologies": ["rc_lpf", "divider"]},
+                                  ensure_ascii=False)
+            return json.dumps({"type": "error", "id": mid,
+                               "error": f"unknown type: {kind!r}"},
+                              ensure_ascii=False)
+
+        try:
+            conn.serve_forever(on_text)
+        except OSError:
+            pass
+        except Exception:  # noqa: BLE001 —— 单条连接出错不应拖垮服务
+            conn.close(1011, "internal error")
+
 
 def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
     httpd = ThreadingHTTPServer((host, port), Handler)
-    print(f"eda-design service on http://{host}:{port}  (POST /solve /simulate, GET /health)")
+    print(f"eda-design service on http://{host}:{port}")
+    print(f"  面板: http://{host}:{port}/panel/")
+    print(f"  WS:   ws://{host}:{port}/ws     （POST /api/analyze 等价）")
     httpd.serve_forever()

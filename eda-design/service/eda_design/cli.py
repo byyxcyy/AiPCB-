@@ -1280,6 +1280,48 @@ def cmd_params(args: argparse.Namespace) -> int:
     raise ParamError(f"未知 params 子命令: {args.params_cmd}")
 
 
+def cmd_panel(args: argparse.Namespace) -> int:
+    """打印面板地址与宿主片段；--serve 起服务，--bench 实测延迟。"""
+    import os
+
+    from . import panel as panel_mod
+
+    token = os.environ.get("EDA_DESIGN_TOKEN")
+    base = f"http://{args.host}:{args.port}"
+    url = f"{base}/panel/" + (f"?token={token}" if token else "")
+    snippet = (
+        "// EasyEDA 扩展里打开面板（宿主 API：eda.sys_IFrame.openIFrame）\n"
+        "eda.sys_IFrame.openIFrame(\n"
+        f"  '<iframe src=\"{url}\" style=\"width:100%;height:100%;border:0\"></iframe>',\n"
+        "  1180, 760, 'eda-design-panel', {});")
+
+    if args.bench:
+        bench = panel_mod.bench({"topo": args.topo}, n=20)
+        if args.json:
+            _dump({"ok": True, **bench})
+        else:
+            print(f"analyze × {bench['n']}：p50 {bench['p50_ms']}ms  p95 {bench['p95_ms']}ms  "
+                  f"max {bench['max_ms']}ms（预算 {bench['budget_ms']}ms）")
+        if not args.serve:
+            return 0
+
+    if args.serve:
+        from .server import serve
+        serve(args.host, args.port)
+        return 0
+
+    if args.json:
+        _dump({"ok": True, "url": url, "snippet": snippet,
+               "token_required": bool(token)})
+        return 0
+    print(f"面板地址: {url}")
+    print(f"鉴权: {'Bearer token（已设置 EDA_DESIGN_TOKEN）' if token else '未设置 token（仅本机，无鉴权）'}")
+    print("\n宿主片段（EasyEDA 扩展内执行）:")
+    print(snippet)
+    print("\n先起服务: ./bin/eda-design serve --port %d" % args.port)
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
     serve(args.host, args.port)
@@ -1390,6 +1432,15 @@ def build_parser() -> argparse.ArgumentParser:
     pb.add_argument("--temp", type=float, default=None,
                     help="工作温度 ℃；与曲线条件不同则判不可评估（TCC×偏压未建模）")
     pr.set_defaults(func=cmd_params)
+
+    pn = sub.add_parser("panel", help="iframe 面板：地址、宿主片段、延迟实测（阶段 4）")
+    pn.add_argument("--host", default="127.0.0.1")
+    pn.add_argument("--port", type=int, default=8765)
+    pn.add_argument("--serve", action="store_true", help="顺带起服务（前台阻塞）")
+    pn.add_argument("--bench", action="store_true", help="跑一次 solve+simulate 延迟实测")
+    pn.add_argument("--topo", default="rc_lpf", choices=sorted(REGISTRY))
+    pn.add_argument("--json", action="store_true")
+    pn.set_defaults(func=cmd_panel)
 
     rc = sub.add_parser("reconcile", help="落图对账：画布回读 vs 设计网表（阶段 3）")
     rc.add_argument("--plan", required=True, help="layout 生成的 plan.json")

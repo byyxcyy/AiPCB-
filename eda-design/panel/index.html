@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eda-design · 设计面板</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">◧</span>
+    <span class="name">eda-design</span>
+    <span class="ver" id="ver">v0.7</span>
+  </div>
+  <div class="tabs" role="tablist" aria-label="拓扑">
+    <button class="tab is-active" data-topo="rc_lpf" role="tab" aria-selected="true">RC 低通</button>
+    <button class="tab" data-topo="divider" role="tab" aria-selected="false">电阻分压</button>
+  </div>
+  <div class="status">
+    <span class="dot" id="conn-dot" title="服务连接"></span>
+    <span class="conn-text" id="conn-text">连接中…</span>
+    <span class="pill" id="fidelity" title="保真度：解析模型 / ngspice / 实测">analytic</span>
+    <span class="pill" id="latency" title="上一次更新的往返耗时">— ms</span>
+  </div>
+</header>
+
+<div class="main">
+
+  <section class="controls" aria-label="设计输入">
+    <div class="block-head">
+      <h2>设计输入</h2>
+      <button class="link" id="reset" type="button">重置</button>
+    </div>
+
+    <form id="form-rc" class="form" autocomplete="off">
+      <label class="field"><span>目标 fc</span>
+        <input id="fc" name="fc" value="1.45k" spellcheck="false"></label>
+      <label class="field"><span>源阻抗 Rs</span>
+        <input id="rs" name="rs" value="100" spellcheck="false"></label>
+      <label class="field"><span>负载 Rl</span>
+        <input id="rl" name="rl" value="1M" spellcheck="false"></label>
+      <label class="field"><span>R 料号</span>
+        <select id="r-part" name="r_part"></select></label>
+      <label class="field"><span>C 料号</span>
+        <select id="c-part" name="c_part"></select></label>
+      <label class="field"><span>偏压 <em>V</em></span>
+        <input id="bias-v" name="bias_v" placeholder="未评估" inputmode="decimal"></label>
+      <label class="field"><span>温度 <em>℃</em></span>
+        <input id="temp" name="temp" placeholder="不建模" inputmode="decimal"></label>
+      <label class="field"><span>MC 样本</span>
+        <input id="mc" name="mc" type="number" min="10" max="2000" step="10" value="200"></label>
+      <label class="field"><span>分布</span>
+        <select id="dist" name="dist">
+          <option value="auto" selected>按参数表</option>
+          <option value="uniform">强制均匀</option>
+          <option value="normal">强制正态 3σ</option>
+        </select></label>
+    </form>
+
+    <form id="form-divider" class="form" hidden autocomplete="off">
+      <label class="field"><span>输入 Vin</span>
+        <input id="vin" name="vin" value="5" spellcheck="false"></label>
+      <label class="field"><span>目标 Vout</span>
+        <input id="vout" name="vout" value="3.4" spellcheck="false"></label>
+      <label class="field"><span>负载 Rl</span>
+        <input id="d-rl" name="rl" value="1M" spellcheck="false"></label>
+      <label class="field"><span>分压电流 <em>mA</em></span>
+        <input id="i-ma" name="i_ma" value="1" spellcheck="false"></label>
+      <label class="field"><span>R1 料号</span>
+        <select id="r1-part" name="r1_part"></select></label>
+      <label class="field"><span>R2 料号</span>
+        <select id="r2-part" name="r2_part"></select></label>
+    </form>
+
+    <p class="hint" id="input-hint"></p>
+
+    <div class="result-line">
+      <span class="rl-label">当前解</span>
+      <strong id="solution">—</strong>
+      <span class="rl-sub" id="solution-sub"></span>
+    </div>
+  </section>
+
+  <section class="chart-wrap" aria-label="曲线">
+    <div class="block-head chart-head">
+      <h2 id="chart-title">幅频 / 相频</h2>
+      <div class="chart-actions">
+        <button class="btn" id="xcheck" type="button" title="同一组元件值，解析 vs ngspice">
+          SPICE 对拍
+        </button>
+      </div>
+    </div>
+    <div class="legend" id="legend">
+      <span><i class="sw sw-nom"></i>名义</span>
+      <span><i class="sw sw-band"></i>容差包络（四角）</span>
+      <span><i class="sw sw-mc"></i>MC p5–p95</span>
+      <span><i class="sw sw-fc"></i>−3 dB / fc</span>
+    </div>
+    <div class="chart-box">
+      <canvas id="chart"></canvas>
+      <div class="tooltip" id="tooltip" hidden></div>
+      <div class="banner" id="banner" hidden></div>
+    </div>
+    <div class="chart-stats" id="chart-stats"></div>
+    <div class="xcheck" id="xcheck-out" hidden></div>
+  </section>
+
+  <aside class="side" aria-label="判据与溯源">
+    <section class="block">
+      <div class="block-head">
+        <h3>余量榜</h3>
+        <span class="count" id="margin-count">—</span>
+      </div>
+      <p class="headline" id="margin-headline"></p>
+      <div id="margins" class="margins"></div>
+    </section>
+
+    <section class="block">
+      <div class="block-head"><h3>候选替换</h3></div>
+      <div id="cands" class="cands"></div>
+      <p class="fine" id="cand-note"></p>
+    </section>
+
+    <section class="block">
+      <div class="block-head"><h3>溯源</h3></div>
+      <div id="prov" class="prov"></div>
+    </section>
+  </aside>
+</div>
+
+<footer class="foot">
+  <details>
+    <summary>未覆盖项 · 有效域 · 决策</summary>
+    <div id="uncovered" class="uncovered"></div>
+  </details>
+  <span class="fine">数值来自求解器 · 面板只读 + 发意图 · 写画布走 easyeda CLI</span>
+</footer>
+
+<script src="panel.js"></script>
+</body>
+</html>
