@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import http.client
 import json
 import os
@@ -20,7 +21,7 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 
-from eda_design import __version__, cli, panel, ws
+from eda_design import __version__, cli, margins, panel, ws
 from eda_design.params import ParamError
 
 
@@ -229,6 +230,151 @@ class TestPanelData(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
+# 2b. Sallen-Key 面板（v0.12）
+# --------------------------------------------------------------------------
+
+class TestSallenKeyPanel(unittest.TestCase):
+    def test_sk_state_shape(self):
+        s = panel.analyze({"topo": "sallen_key"})
+        self.assertTrue(s["ok"])
+        self.assertEqual(s["topology"]["id"], "sallen_key")
+        # 四颗无源件 + 运放：器件集合就是 07 v0.11 落到画布的那 5 颗
+        roles = {p["role"] for p in s["parts"]}
+        self.assertEqual(roles, {"R1", "R2", "C1", "C2", "U"})
+        self.assertEqual(len(s["sweep"]["f_hz"]), 81)
+        self.assertEqual(s["mc"]["n"], 200)
+        self.assertLess(s["timing"]["total_ms"], 300)
+        # SK 的容差必须逐颗给，不能退化成一个 R/C
+        self.assertEqual(set(s["tolerances"]), {"R1", "R2", "C1", "C2"})
+        for role in ("R1", "R2", "C1", "C2"):
+            self.assertTrue(s["tolerances"][role]["source"])
+
+    def test_panel_matches_cli_sk(self):
+        args = cli.build_parser().parse_args([
+            "solve", "--topo", "sallen_key", "--fc", "1k", "--q", "0.707",
+            "--rs", "100", "--rl", "1M", "--vout-pk", "1",
+            "--r1-part", "C23008", "--r2-part", "C23008",
+            "--c1-part", "C84723", "--c2-part", "C1613",
+            "--opamp-part", "C398358"])
+        expected, _ = cli._solve_from_args(args)
+        got = panel.analyze({"topo": "sallen_key"})
+        for key in ("R1", "R2", "C1", "C2"):
+            self.assertAlmostEqual(got["result"][key], expected[key], places=12)
+        self.assertAlmostEqual(got["result"]["fc_actual_hz"],
+                               expected["fc_actual_hz"], places=9)
+        self.assertAlmostEqual(got["result"]["q_actual"],
+                               expected["q_actual"], places=9)
+        self.assertEqual(got["result"]["opamp"]["verdict"],
+                         expected["opamp"]["verdict"])
+
+    def test_sk_mc_reports_q_distribution(self):
+        s = panel.analyze({"topo": "sallen_key"})
+        mc = s["mc"]
+        # 只报 fc 的分布会把"通带平坦度其实没保证"藏起来
+        self.assertLess(mc["q_p05"], mc["q_p50"])
+        self.assertLess(mc["q_p50"], mc["q_p95"])
+        self.assertGreater(mc["q_spread_pct"], 0)
+        self.assertIn("C1", mc["note"])
+
+    def test_sk_margins_cover_known_criteria(self):
+        s = panel.analyze({"topo": "sallen_key"})
+        ids = {m["id"] for m in s["margins"]}
+        expected = {"fc", "q", "source", "ratio", "band", "band_q",
+                    "opamp_gbw", "opamp_sr", "opamp_iout", "validity"}
+        self.assertEqual(ids, expected)
+        order = {"fail": 0, "warn": 1, "ok": 2, "info": 3}
+        seq = [order[m["severity"]] for m in s["margins"]]
+        self.assertEqual(seq, sorted(seq), "余量榜必须先按危险度排序")
+        gbw = next(m for m in s["margins"] if m["id"] == "opamp_gbw")
+        self.assertIn("10MHz", gbw["display"].replace(" ", ""))
+
+    def test_sk_opamp_shortfall_is_fail(self):
+        # 直接喂一份"运放不够快"的结果：余量榜必须判 fail，而不是"有数就算过"
+        result = {"R1": 34000.0, "R2": 34000.0, "C1": 6.8e-9, "C2": 3.3e-9,
+                  "rs_ohm": 100.0, "fc_actual_hz": 1001.33, "fc_target_hz": 1000.0,
+                  "f0_hz": 986.7, "q_actual": 0.7177, "q_target": 0.707,
+                  "zeta": 0.6966,
+                  "opamp": {"source": "测试", "rows": [
+                      {"name": "GBW", "required": 100e3, "actual": 50e3,
+                       "pass": False, "applicable": True},
+                      {"name": "SR", "required": 6.3e-3, "actual": 1e-3,
+                       "pass": False, "applicable": True},
+                      {"name": "Iout", "required": None, "actual": None,
+                       "pass": None, "applicable": False},
+                  ]}}
+        items = margins.for_sallen_key(result, None, [], None, {})
+        gbw = next(m for m in items if m.id == "opamp_gbw")
+        self.assertEqual(gbw.severity, "fail")
+        iout = next(m for m in items if m.id == "opamp_iout")
+        self.assertEqual(iout.kind, "info")
+        self.assertIn("不适用", iout.display)
+
+    def test_sk_without_opamp_is_info_not_pass(self):
+        s = panel.analyze({"topo": "sallen_key", "opamp_part": None})
+        opamp = next(m for m in s["margins"] if m["id"] == "opamp")
+        self.assertEqual(opamp["kind"], "info")
+        self.assertIn("未绑定运放", opamp["display"])
+        self.assertTrue(any("未绑定运放" in x for x in s["uncovered"]))
+
+    def test_sk_candidates_respect_both_criteria(self):
+        s = panel.analyze({"topo": "sallen_key"})
+        c = s["candidates"]
+        for item in c["items"]:
+            self.assertLessEqual(item["fc_err_pct"], 2.0)
+            self.assertLessEqual(item["q_err_pct"], 10.0)
+            self.assertIsNone(item["price"])
+        self.assertIn("不编价差", c["price_note"])
+        self.assertTrue(c["opamp_note"])
+
+    def test_sk_bias_is_rejected_not_assumed(self):
+        # SK 有两颗电容、工作点要逐颗给：单个 --bias-v 表达不了（ADR-024）
+        with self.assertRaises(ValueError):
+            panel.analyze({"topo": "sallen_key", "bias_v": 5})
+
+    def test_sk_bad_q_is_rejected(self):
+        with self.assertRaises(ValueError):
+            panel.analyze({"topo": "sallen_key", "q": "0"})
+
+    def test_sk_infeasible_has_no_sweep(self):
+        # 不绑料（自由反解）时 1GHz 超出 R/C 范围 → 无解；绑料时按 ADR-010 只报警
+        s = panel.analyze({"topo": "sallen_key", "fc": "1G",
+                           "r1_part": None, "r2_part": None,
+                           "c1_part": None, "c2_part": None, "opamp_part": None})
+        self.assertEqual(s["result"]["feasibility"], "infeasible")
+        self.assertIsNone(s["sweep"])
+        self.assertEqual(s["margins"], [])
+
+    def test_sk_uncovered_states_the_gaps(self):
+        text = " ".join(panel.analyze({"topo": "sallen_key"})["uncovered"])
+        self.assertIn("理想 VCVS", text)
+        self.assertIn("VCC", text)
+        self.assertIn("偏压", text)
+
+    def test_sk_xcheck_matches(self):
+        out = panel.run_xcheck({"topo": "sallen_key"})
+        self.assertEqual(out["fidelity"], "spice")
+        self.assertEqual(out["verdict"], "match", out)
+        self.assertEqual(len(out["criteria"]), 9)
+
+    def test_panel_cli_url_carries_topology(self):
+        args = cli.build_parser().parse_args(["panel", "--topo", "sallen_key"])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(cli.cmd_panel(args), 0)
+        self.assertIn("topo=sallen_key", buf.getvalue())
+
+    def test_catalog_includes_opamps(self):
+        data = panel.catalog_endpoint()
+        self.assertEqual(len(data["items"]), 24)
+        self.assertTrue(data["opamps"])
+        chip = data["opamps"][0]
+        self.assertEqual(chip["lcsc"], "C398358")
+        self.assertIn("out", chip["pins"])
+        self.assertIn("gbw_hz", chip["specs"])
+
+
+
+# --------------------------------------------------------------------------
 # 4. HTTP / WS 服务
 # --------------------------------------------------------------------------
 
@@ -300,7 +446,27 @@ class TestServer(unittest.TestCase):
     def test_catalog_over_get(self):
         resp, body = self._req("GET", "/api/catalog", token=self.TOKEN)
         self.assertEqual(resp.status, 200)
-        self.assertEqual(len(json.loads(body)["items"]), 24)
+        data = json.loads(body)
+        self.assertEqual(len(data["items"]), 24)
+        # 运放不在参数表里：目录必须同时给芯片库，否则 SK 下拉框是空的
+        self.assertTrue(data["opamps"])
+
+    def test_ws_state_roundtrip_sk(self):
+        sock, status = self._ws_connect()
+        self.assertIn("101", status)
+        reader = ws.FrameReader(sock.recv, require_mask=False)
+        sock.sendall(ws.encode_client_frame(
+            ws.OP_TEXT,
+            json.dumps({"type": "update", "id": 43,
+                        "payload": {"topo": "sallen_key"}}).encode()))
+        fin, opcode, data = reader.read()
+        msg = json.loads(data)
+        self.assertEqual(msg["id"], 43)
+        self.assertEqual(msg["state"]["result"]["R1"], 34000.0)
+        self.assertAlmostEqual(msg["state"]["result"]["q_actual"], 0.7177, places=3)
+        self.assertEqual(len(msg["state"]["parts"]), 5)
+        sock.sendall(ws.encode_client_frame(ws.OP_CLOSE, struct.pack("!H", 1000)))
+        sock.close()
 
     def test_health_cors_is_open(self):
         # 扩展入口要用 /health 做版本门禁；它只含版本等元数据

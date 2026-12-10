@@ -6,7 +6,7 @@
 一条原则贯穿全部实现：**"判据通过"只说明在判据的定义下没超限，不等于整机正确**。
 所以每个结论都带来源、条件与未覆盖项，失败就报错，不写成"大致一致"。
 
-## 现在的形态（v0.11，可跑）
+## 现在的形态（v0.12，可跑）
 
 ```
 eda-design/
@@ -16,6 +16,7 @@ eda-design/
 ├─ tools/fetch_ngspice.sh    解包 ngspice 到 .tools/（不需要 root）
 ├─ tools/fetch_dc_bias.py    取厂商 DC bias 曲线 → 参数表（规格核对 + 双源比对 + 坐标校验）
 ├─ tools/verify_params.py    参数表与 EasyEDA 库记录逐项核对
+├─ tools/panel_smoke.js      面板渲染冒烟（Node + 最小 DOM 垫片，无浏览器）
 ├─ data/
 │  ├─ topologies/*.json      拓扑契约：端口/变量/模型/有效域/已知问题/成熟度
 │  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线
@@ -42,7 +43,7 @@ eda-design/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（255 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（270 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -98,11 +99,12 @@ bin/eda-design params bias C19702 --voltage 5 --temp 85   # 温度≠曲线条�
 bin/eda-design serve --port 8765
 bin/eda-design panel                       # http://127.0.0.1:8765/panel/
 bin/eda-design panel --bench               # analyze × 20 的 p50/p95（预算 300ms）
+bin/eda-design panel --topo sallen_key     # 直接打开 SK 标签页（5 器件三栏）
 curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
 # 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
-bin/eda-design eext                        # dist/eda-design-panel-0.11.0.eext + sha256
+bin/eda-design eext                        # dist/eda-design-panel-0.12.0.eext + sha256
 #   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
 #   之后：高级 → eda-design → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
 
@@ -219,9 +221,9 @@ eext/                       ── bin/eda-design eext ──>  dist/eda-design-
 | 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
-| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；不监听画布事件；分压无 MC/容差带 |
-| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.11 后要重新导入 .eext |
-| 版本 | `__version__ = 0.11.0`；扩展与服务必须同版才能开窗 |
+| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key；不监听画布事件；分压无 MC/容差带 |
+| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.12 后要重新导入 .eext |
+| 版本 | `__version__ = 0.12.0`；扩展与服务必须同版才能开窗 |
 
 ## 路线
 
@@ -245,7 +247,9 @@ eext/                       ── bin/eda-design eext ──>  dist/eda-design-
 - [x] v0.11 Sallen-Key 落图与对账：5 器件 / 6 网络 / 真实运放（TLV9061IDBVR），
   8 条判据全过（pin_net 13/13）；四元件绑定 + 芯片库 + 逐颗容差；位号避让改逐页读；
   参数表扩到 24 条（含 3 只 SK 用料）；255 个测试通过；SK 面板仍未接
-- [ ] Sallen-Key 面板接入（面板仍只覆盖 rc_lpf/divider）
+- [x] v0.12 Sallen-Key 面板：第三个标签页（fc/Q/Rs/Rl/Vout_pk + 四元件 + 运放）；
+  余量榜加运放 GBW/SR/Iout 余量与 fc/Q 两条容差带；候选要求 fc≤2% 且 Q≤10%；
+  `/api/catalog` 同时给芯片库；`.eext` 23010 字节；270 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）

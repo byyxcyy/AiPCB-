@@ -125,5 +125,5 @@
     "偏压降容未接入（多电容需逐颗工作点，不能用单个 --bias-v）"
   ],
   "maturity": "golden",
-  "maturity_note": "解析 + ngspice AC/OP/瞬态对拍（9 条判据）+ requirements（v0.10）+ 真实料落图对账 8 条判据（v0.11）；面板仍未接，因此不是 measured"
+  "maturity_note": "解析 + ngspice AC/OP/瞬态对拍（9 条判据）+ requirements（v0.10）+ 真实料落图对账 8 条判据（v0.11）+ 三栏面板与运放余量（v0.12）；运放非理想性仍在 requirements 之外，且没有实板测量回填，因此不是 measured"
 }

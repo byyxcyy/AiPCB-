@@ -12,11 +12,12 @@
   <div class="brand">
     <span class="mark">◧</span>
     <span class="name">eda-design</span>
-    <span class="ver" id="ver">v0.9</span>
+    <span class="ver" id="ver">v0.12</span>
   </div>
   <div class="tabs" role="tablist" aria-label="拓扑">
     <button class="tab is-active" data-topo="rc_lpf" role="tab" aria-selected="true">RC 低通</button>
     <button class="tab" data-topo="divider" role="tab" aria-selected="false">电阻分压</button>
+    <button class="tab" data-topo="sallen_key" role="tab" aria-selected="false">Sallen-Key</button>
   </div>
   <div class="status">
     <span class="dot" id="conn-dot" title="服务连接"></span>
@@ -72,6 +73,37 @@
         <select id="r1-part" name="r1_part"></select></label>
       <label class="field"><span>R2 料号</span>
         <select id="r2-part" name="r2_part"></select></label>
+    </form>
+
+    <form id="form-sk" class="form" hidden autocomplete="off">
+      <label class="field"><span>目标 fc</span>
+        <input id="sk-fc" name="fc" value="1k" spellcheck="false"></label>
+      <label class="field"><span>品质因数 Q</span>
+        <input id="sk-q" name="q" value="0.707" spellcheck="false"></label>
+      <label class="field"><span>源阻抗 Rs</span>
+        <input id="sk-rs" name="rs" value="100" spellcheck="false"></label>
+      <label class="field"><span>负载 Rl</span>
+        <input id="sk-rl" name="rl" value="1M" spellcheck="false"></label>
+      <label class="field"><span>输出峰值 <em>V</em></span>
+        <input id="sk-vout-pk" name="vout_pk" value="1" spellcheck="false"></label>
+      <label class="field"><span>R1 料号</span>
+        <select id="sk-r1-part" name="r1_part"></select></label>
+      <label class="field"><span>R2 料号</span>
+        <select id="sk-r2-part" name="r2_part"></select></label>
+      <label class="field"><span>C1 料号</span>
+        <select id="sk-c1-part" name="c1_part"></select></label>
+      <label class="field"><span>C2 料号</span>
+        <select id="sk-c2-part" name="c2_part"></select></label>
+      <label class="field"><span>运放</span>
+        <select id="sk-opamp-part" name="opamp_part"></select></label>
+      <label class="field"><span>MC 样本</span>
+        <input id="sk-mc" name="mc" type="number" min="10" max="2000" step="10" value="200"></label>
+      <label class="field"><span>分布</span>
+        <select id="sk-dist" name="dist">
+          <option value="auto" selected>按参数表</option>
+          <option value="uniform">强制均匀</option>
+          <option value="normal">强制正态 3σ</option>
+        </select></label>
     </form>
 
     <p class="hint" id="input-hint"></p>

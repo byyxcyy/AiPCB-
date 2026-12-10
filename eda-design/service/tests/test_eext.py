@@ -70,6 +70,10 @@ class EextPackagingTest(unittest.TestCase):
         # 内联进来的 panel.js / panel.css 特征（防止模板占位没替换）
         self.assertIn("fetch(api('/api/catalog')", html)
         self.assertIn("new WebSocket(wsUrl())", html)
+        # v0.12：SK 的三栏也必须在包内页里（内联的是同一份 panel/ 前端）
+        self.assertIn('data-topo="sallen_key"', html)
+        self.assertIn('id="form-sk"', html)
+        self.assertIn('sk-opamp-part', html)
         self.assertIn("--accent: #2f6fed", html)
         self.assertIn(f'id="ver">v{__version__}<', html)
 

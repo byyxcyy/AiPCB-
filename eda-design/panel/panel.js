@@ -14,11 +14,15 @@
   const els = {
     ver: $('ver'), connDot: $('conn-dot'), connText: $('conn-text'),
     fidelity: $('fidelity'), latency: $('latency'),
-    formRc: $('form-rc'), formDivider: $('form-divider'),
+    formRc: $('form-rc'), formDivider: $('form-divider'), formSk: $('form-sk'),
     fc: $('fc'), rs: $('rs'), rl: $('rl'), rPart: $('r-part'), cPart: $('c-part'),
     biasV: $('bias-v'), temp: $('temp'), mc: $('mc'), dist: $('dist'),
     vin: $('vin'), vout: $('vout'), dRl: $('d-rl'), iMa: $('i-ma'),
     r1Part: $('r1-part'), r2Part: $('r2-part'),
+    skFc: $('sk-fc'), skQ: $('sk-q'), skRs: $('sk-rs'), skRl: $('sk-rl'),
+    skVoutPk: $('sk-vout-pk'), skR1: $('sk-r1-part'), skR2: $('sk-r2-part'),
+    skC1: $('sk-c1-part'), skC2: $('sk-c2-part'), skOpamp: $('sk-opamp-part'),
+    skMc: $('sk-mc'), skDist: $('sk-dist'),
     hint: $('input-hint'), solution: $('solution'), solutionSub: $('solution-sub'),
     chartTitle: $('chart-title'), chart: $('chart'), tooltip: $('tooltip'),
     banner: $('banner'), stats: $('chart-stats'), xcheckBtn: $('xcheck'),
@@ -45,10 +49,17 @@
     divider: {
       vin: '5', vout: '3.4', rl: '1M', i_ma: '1', r1_part: 'C23162', r2_part: 'C25804',
     },
+    sallen_key: {
+      fc: '1k', q: '0.707', rs: '100', rl: '1M', vout_pk: '1',
+      r1_part: 'C23008', r2_part: 'C23008', c1_part: 'C84723', c2_part: 'C1613',
+      opamp_part: 'C398358', mc: 200, dist: 'auto',
+    },
   };
 
-  let topo = new URLSearchParams(location.search).get('topo') === 'divider'
-    ? 'divider' : 'rc_lpf';
+  const TOPOS = ['rc_lpf', 'divider', 'sallen_key'];
+
+  let topo = TOPOS.includes(new URLSearchParams(location.search).get('topo'))
+    ? new URLSearchParams(location.search).get('topo') : 'rc_lpf';
   let ws = null;
   let connected = false;
   let retry = 0;
@@ -57,6 +68,7 @@
   let sentAt = 0;
   let lastState = null;
   let catalog = [];
+  let opamps = [];
   let hover = -1;
   let xcheckBusy = false;
   let timer = null;
@@ -135,6 +147,17 @@
       if (els.biasV.value.trim() !== '') p.bias_v = Number(els.biasV.value);
       if (els.temp.value.trim() !== '') p.temp = Number(els.temp.value);
       return p;
+    }
+    if (topo === 'sallen_key') {
+      return {
+        topo, fc: els.skFc.value.trim(), q: els.skQ.value.trim(),
+        rs: els.skRs.value.trim(), rl: els.skRl.value.trim(),
+        vout_pk: els.skVoutPk.value.trim(),
+        r1_part: els.skR1.value || null, r2_part: els.skR2.value || null,
+        c1_part: els.skC1.value || null, c2_part: els.skC2.value || null,
+        opamp_part: els.skOpamp.value || null,
+        mc: Number(els.skMc.value) || 200, dist: els.skDist.value,
+      };
     }
     return {
       topo, vin: els.vin.value.trim(), vout: els.vout.value.trim(),
@@ -218,6 +241,16 @@
         ? `偏压 ${s.operating_point.bias.voltage_v}V：C 有效 ${r.C_eff_human}`
         : `直流增益 ${r.dc_gain.toFixed(4)}`;
       setText(els.solutionSub, extra);
+    } else if (s.topology.id === 'sallen_key') {
+      const sameR = Math.abs(r.R1 - r.R2) <= 1e-9 * Math.abs(r.R1);
+      const rtxt = sameR ? `R1=R2 ${r.R1_human}`
+        : `R1 ${r.R1_human} · R2 ${r.R2_human}`;
+      setText(els.solution,
+        `${rtxt} · C1 ${r.C1_human} · C2 ${r.C2_human} → fc ${fmtHz(r.fc_actual_hz)} · Q ${r.q_actual.toFixed(3)}`);
+      const gbw = (r.opamp?.rows || []).find((x) => x.name === 'GBW');
+      const sub = [`f0 ${fmtHz(r.f0_hz)}`, `ζ ${r.zeta.toFixed(3)}`];
+      if (gbw && gbw.required != null) sub.push(`运放 GBW 要求 ≥ ${fmtHz(gbw.required)}`);
+      setText(els.solutionSub, sub.join(' · '));
     } else {
       setText(els.solution, `R1 ${r.R1_human} · R2 ${r.R2_human} → Vout ${r.vout_actual.toFixed(4)} V`);
       setText(els.solutionSub,
@@ -269,15 +302,20 @@
       const bits = [];
       if (cand.tolerance) bits.push(cand.tolerance);
       if (cand.fc_hz) bits.push(`fc ${fmtHz(cand.fc_hz)}`);
+      if (cand.q != null) bits.push(`Q ${Number(cand.q).toFixed(3)}`);
       if (cand.vout_v) bits.push(`Vout ${cand.vout_v.toFixed(4)} V`);
-      if (cand.notes && cand.notes.length) bits.push(cand.notes[0]);
+      if (cand.fc_err_pct != null && cand.q_err_pct != null) {
+        bits.push(`fc 偏 ${cand.fc_err_pct.toFixed(2)}% · Q 偏 ${cand.q_err_pct.toFixed(2)}%`);
+      } else if (cand.notes && cand.notes.length) {
+        bits.push(cand.notes[0]);
+      }
       main.append(el('div', 'cand-sub', bits.join(' · ')));
       btn.append(main);
       const delta = cand.delta_err_pp;
       const err = el('div', 'cand-err');
       err.append(el('div', `cand-${cand.verdict}`,
         `${delta > 0 ? '+' : ''}${delta.toFixed(2)} pp`));
-      err.append(el('div', 'fine', `${cand.err_pct.toFixed(2)}% 偏差`));
+      err.append(el('div', 'fine', `${cand.err_pct.toFixed(2)}% ${cand.q != null ? '最大偏差' : '偏差'}`));
       btn.append(err);
       btn.addEventListener('click', () => applyCandidate(cand));
       els.cands.append(btn);
@@ -289,6 +327,7 @@
       const p = el('p', 'fine', `${x.lcsc || ''} ${x.mpn || ''} 未列入：${x.reason}`);
       els.cands.append(p);
     }
+    if (c.opamp_note) els.cands.append(el('p', 'fine', c.opamp_note));
   }
 
   function applyCandidate(cand) {
@@ -296,6 +335,11 @@
     if (topo === 'rc_lpf' && cand.role === 'R') els.rPart.value = cand.lcsc;
     if (topo === 'divider' && cand.role === 'R1') els.r1Part.value = cand.lcsc;
     if (topo === 'divider' && cand.role === 'R2') els.r2Part.value = cand.lcsc;
+    if (topo === 'sallen_key') {
+      const sel = { R1: els.skR1, R2: els.skR2, C1: els.skC1, C2: els.skC2,
+        U: els.skOpamp }[cand.role];
+      if (sel) sel.value = cand.lcsc;
+    }
     requestUpdate(true);
   }
 
@@ -311,6 +355,30 @@
       card.append(head);
 
       const dl = el('dl', 'kv');
+      if (part.kind === 'opamp') {
+        // 运放没有 Value/容差：溯源给的是库身份、引脚映射与库规格（ADR-026）
+        addKv(dl, '型号', part.mpn);
+        addKv(dl, '封装', part.package);
+        const pins = part.pins || {};
+        addKv(dl, '引脚映射',
+          `OUT=${pins.out} · IN+=${pins.in_plus} · IN−=${pins.in_minus} · ` +
+          `V+=${pins.vcc} · V−=${pins.gnd}`);
+        const sp = part.specs || {};
+        addKv(dl, '库规格',
+          `GBW ${fmtHz(sp.gbw_hz)} · SR ${(sp.sr_v_per_s / 1e6).toFixed(1)} V/µs · ` +
+          `Iout ${(sp.iout_a * 1e3).toFixed(0)} mA`);
+        addKv(dl, '库身份', `${part.libraryUuid} / ${part.uuid}`);
+        if (part.datasheet_url) {
+          const pages = (part.datasheet_pages || []);
+          addKvLink(dl, '手册', pages.length ? `p.${pages.join(',')}` : 'PDF',
+            part.datasheet_url);
+        }
+        addKv(dl, '来源', part.source || '未注明');
+        addKv(dl, '取数', part.fetched_at || '未注明');
+        card.append(dl);
+        els.prov.append(card);
+        continue;
+      }
       addKv(dl, 'LCSC', part.lcsc);
       addKv(dl, '容差', part.tolerance
         ? `${part.tolerance}（${pct(part.tolerance_frac)}）`
@@ -396,6 +464,20 @@
   }
 
   function renderHint(s) {
+    if (topo === 'sallen_key') {
+      const r = s.result || {};
+      const notes = [];
+      if (!r.opamp_part) {
+        notes.push('未绑定运放：requirements 只给要求，选货时要逐条核对手册值');
+      } else {
+        notes.push('运放只到 requirements（GBW/SR/Iout）：非理想性不进仿真（ADR-024）');
+      }
+      if (r.C2 > 0 && r.C1 / r.C2 > 100) {
+        notes.push('C1/C2 > 100：Q 对容差与寄生过于敏感，量产不建议');
+      }
+      setText(els.hint, notes.join('；'));
+      return;
+    }
     const bias = s.inputs?.bias_v;
     if (topo !== 'rc_lpf' || bias == null || !catalog.length) {
       setText(els.hint, '');
@@ -420,6 +502,19 @@
       addStat('H0', Number(r.dc_gain).toFixed(5));
       if (s.mc) addStat('MC p5–p95', `${fmtHz(s.mc.fc_p05_hz)}–${fmtHz(s.mc.fc_p95_hz)}`, pct(s.mc.spread_pct / 100));
       if (s.operating_point?.bias) addStat('C 有效', r.C_eff_human);
+    } else if (s.topology.id === 'sallen_key') {
+      addStat('fc', fmtHz(r.fc_actual_hz));
+      addStat('Q', Number(r.q_actual).toFixed(3));
+      addStat('f0', fmtHz(r.f0_hz));
+      if (s.mc) {
+        addStat('MC fc p5–p95',
+          `${fmtHz(s.mc.fc_p05_hz)}–${fmtHz(s.mc.fc_p95_hz)}`, pct(s.mc.spread_pct / 100));
+        if (s.mc.q_p05 != null) {
+          addStat('MC Q p5–p95',
+            `${Number(s.mc.q_p05).toFixed(3)}–${Number(s.mc.q_p95).toFixed(3)}`,
+            pct(s.mc.q_spread_pct / 100));
+        }
+      }
     } else {
       addStat('Vout', `${r.vout_actual.toFixed(4)} V`);
       addStat('偏差', `${r.vout_error_pct.toFixed(2)}%`);
@@ -491,14 +586,18 @@
 
     let lo = Math.min(...sw.band_min_db, ...sw.mag_db);
     lo = Math.max(-90, Math.floor(lo / 10) * 10);
-    const hi = 5;
+    // SK 的 Q>2 时通带峰值会超过 +5 dB：y 轴上限跟着最高点走，不能把峰裁掉
+    const topDb = Math.max(...sw.mag_db, ...sw.band_max_db, 0);
+    const hi = Math.max(5, Math.ceil(topDb / 5) * 5);
     const f0 = f[0], f1 = f[f.length - 1];
     const lx0 = Math.log10(f0), lx1 = Math.log10(f1);
 
     const px = (fv) => L + (Math.log10(fv) - lx0) / (lx1 - lx0) * plotW;
     const pyMag = (db) => T + (hi - db) / (hi - lo) * magH;
     const phaseTop = T + magH + gap;
-    const pyPhase = (deg) => phaseTop + (0 - deg) / 90 * phaseH;
+    // 二阶低通相位走 0…−180°；一阶是 0…−90°。用固定 −90° 会把 SK 的相位裁掉一半
+    const phaseSpan = s.topology.id === 'sallen_key' ? 180 : 90;
+    const pyPhase = (deg) => phaseTop + (0 - deg) / phaseSpan * phaseH;
 
     // 网格
     ctx.strokeStyle = '#e9eef5';
@@ -596,13 +695,29 @@
       ctx.fillText(`fc ${niceHz(sw.fc_nominal_hz)}`, x + 4, T + 2);
     }
 
+    // SK：f0 与 fc 不是一个点（Q>1/√2 时 fc>f0），两条线都画才不会把峰值骗过去
+    if (s.topology.id === 'sallen_key' && s.result?.f0_hz) {
+      const x = px(s.result.f0_hz);
+      ctx.strokeStyle = 'rgba(47, 111, 237, .45)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, phaseTop + phaseH); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#2f6fed';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+      ctx.fillText(`f0 ${niceHz(s.result.f0_hz)}`, x - 4, T + 2);
+    }
+
     // 轴
     ctx.fillStyle = '#7d8b9b';
     ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
     ctx.fillText('|H| dB', L, T - 1);
     ctx.textAlign = 'right'; ctx.textBaseline = 'top';
     ctx.fillText('0°', L - 6, phaseTop);
-    ctx.fillText('-90°', L - 6, phaseTop + phaseH - 10);
+    ctx.fillText('-90°', L - 6, phaseTop + (90 / phaseSpan) * phaseH - 10);
+    if (phaseSpan >= 180) {
+      ctx.fillText('-180°', L - 6, phaseTop + phaseH - 10);
+    }
 
     // hover 十字线
     if (hover >= 0 && hover < f.length) {
@@ -762,22 +877,41 @@
     fillSelect(els.cPart, 'capacitor', inputs.c_part || els.cPart.value);
     fillSelect(els.r1Part, 'resistor', inputs.r1_part || els.r1Part.value);
     fillSelect(els.r2Part, 'resistor', inputs.r2_part || els.r2Part.value);
+    fillSelect(els.skR1, 'resistor', inputs.r1_part || els.skR1.value);
+    fillSelect(els.skR2, 'resistor', inputs.r2_part || els.skR2.value);
+    fillSelect(els.skC1, 'capacitor', inputs.c1_part || els.skC1.value);
+    fillSelect(els.skC2, 'capacitor', inputs.c2_part || els.skC2.value);
+    fillSelect(els.skOpamp, 'opamp', inputs.opamp_part || els.skOpamp.value);
   }
 
   function fillSelect(sel, kind, keep) {
     if (!sel) return;
     const cur = keep || sel.value;
     sel.replaceChildren();
-    const none = el('option', '', '— 不绑定 —');
+    const none = el('option', '', kind === 'opamp' ? '— 不绑定运放 —' : '— 不绑定 —');
     none.value = '';
     sel.append(none);
-    for (const p of catalog.filter((x) => x.kind === kind)) {
-      const flag = kind === 'capacitor' && !p.has_dc_bias ? ' ⚠' : '';
-      const o = el('option', '', `${p.lcsc} · ${p.value}${flag}`);
-      o.title = [p.mpn, p.tolerance, p.voltage_rating,
-        kind === 'capacitor' && !p.has_dc_bias ? '无偏压曲线' : ''].filter(Boolean).join(' · ');
-      o.value = p.lcsc;
-      sel.append(o);
+    if (kind === 'opamp') {
+      for (const p of opamps) {
+        const specs = p.specs || {};
+        const o = el('option', '', `${p.lcsc} · ${p.mpn}`);
+        o.title = [`${p.manufacturer} ${p.package}`,
+          specs.gbw_hz ? `GBW ${fmtHz(specs.gbw_hz)}` : '',
+          specs.sr_v_per_s ? `SR ${(specs.sr_v_per_s / 1e6).toFixed(1)} V/µs` : '',
+          specs.iout_a ? `Iout ${(specs.iout_a * 1e3).toFixed(0)} mA` : '',
+        ].filter(Boolean).join(' · ');
+        o.value = p.lcsc;
+        sel.append(o);
+      }
+    } else {
+      for (const p of catalog.filter((x) => x.kind === kind)) {
+        const flag = kind === 'capacitor' && !p.has_dc_bias ? ' ⚠' : '';
+        const o = el('option', '', `${p.lcsc} · ${p.value}${flag}`);
+        o.title = [p.mpn, p.tolerance, p.voltage_rating,
+          kind === 'capacitor' && !p.has_dc_bias ? '无偏压曲线' : ''].filter(Boolean).join(' · ');
+        o.value = p.lcsc;
+        sel.append(o);
+      }
     }
     if (cur && Array.from(sel.options).some((o) => o.value === cur)) sel.value = cur;
   }
@@ -791,8 +925,9 @@
     });
     els.formRc.hidden = next !== 'rc_lpf';
     els.formDivider.hidden = next !== 'divider';
-    els.chartTitle.textContent = next === 'rc_lpf' ? '幅频 / 相频' : '工作点';
-    document.getElementById('legend').hidden = next !== 'rc_lpf';
+    els.formSk.hidden = next !== 'sallen_key';
+    els.chartTitle.textContent = next === 'divider' ? '工作点' : '幅频 / 相频';
+    document.getElementById('legend').hidden = next === 'divider';
   }
 
   function switchTopo(next) {
@@ -803,24 +938,31 @@
     requestUpdate(true);
   }
 
-  // 表单 id 与 payload 字段不是一一对应（分压的 rl 在 #d-rl）
-  const FIELD_IDS = {
-    fc: 'fc', rs: 'rs', rl: 'rl', r_part: 'r-part', c_part: 'c-part',
-    bias_v: 'bias-v', temp: 'temp', mc: 'mc', dist: 'dist',
-    vin: 'vin', vout: 'vout', i_ma: 'i-ma', r1_part: 'r1-part', r2_part: 'r2-part',
-  };
-
   function applyDefaults() {
-    const d = DEFAULTS[topo];
-    for (const [k, v] of Object.entries(d)) {
-      const id = k === 'rl' && topo === 'divider' ? 'd-rl' : FIELD_IDS[k];
-      const node = id && $(id);
-      if (node) node.value = v;
+    if (topo === 'rc_lpf') {
+      const d = DEFAULTS.rc_lpf;
+      els.fc.value = d.fc; els.rs.value = d.rs; els.rl.value = d.rl;
+      els.biasV.value = d.bias_v; els.temp.value = d.temp;
+      els.mc.value = d.mc; els.dist.value = d.dist;
+      setSelect(els.rPart, d.r_part);
+      setSelect(els.cPart, d.c_part);
+    } else if (topo === 'divider') {
+      const d = DEFAULTS.divider;
+      els.vin.value = d.vin; els.vout.value = d.vout; els.dRl.value = d.rl;
+      els.iMa.value = d.i_ma;
+      setSelect(els.r1Part, d.r1_part);
+      setSelect(els.r2Part, d.r2_part);
+    } else {
+      const d = DEFAULTS.sallen_key;
+      els.skFc.value = d.fc; els.skQ.value = d.q; els.skRs.value = d.rs;
+      els.skRl.value = d.rl; els.skVoutPk.value = d.vout_pk;
+      els.skMc.value = d.mc; els.skDist.value = d.dist;
+      setSelect(els.skR1, d.r1_part);
+      setSelect(els.skR2, d.r2_part);
+      setSelect(els.skC1, d.c1_part);
+      setSelect(els.skC2, d.c2_part);
+      setSelect(els.skOpamp, d.opamp_part);
     }
-    setSelect(els.rPart, DEFAULTS.rc_lpf.r_part);
-    setSelect(els.cPart, DEFAULTS.rc_lpf.c_part);
-    setSelect(els.r1Part, DEFAULTS.divider.r1_part);
-    setSelect(els.r2Part, DEFAULTS.divider.r2_part);
   }
 
   function setSelect(sel, value) {
@@ -916,7 +1058,7 @@
   function bind() {
     els.tabs.forEach((t) => t.addEventListener('click', () => switchTopo(t.dataset.topo)));
     els.reset.addEventListener('click', () => { applyDefaults(); requestUpdate(true); });
-    for (const node of [els.formRc, els.formDivider]) {
+    for (const node of [els.formRc, els.formDivider, els.formSk]) {
       node.addEventListener('input', scheduleUpdate);
       node.addEventListener('change', scheduleUpdate);
     }
@@ -942,6 +1084,16 @@
   // 允许 EDA 用 URL 带上工作点（例如从画布点开时直接定位到 5V 偏压）
   function applyQueryOverrides() {
     const q = new URLSearchParams(location.search);
+    if (topo === 'sallen_key') {
+      if (q.get('fc')) els.skFc.value = q.get('fc');
+      if (q.get('q')) els.skQ.value = q.get('q');
+      if (q.get('r1part')) setSelect(els.skR1, q.get('r1part'));
+      if (q.get('r2part')) setSelect(els.skR2, q.get('r2part'));
+      if (q.get('c1part')) setSelect(els.skC1, q.get('c1part'));
+      if (q.get('c2part')) setSelect(els.skC2, q.get('c2part'));
+      if (q.get('opamp')) setSelect(els.skOpamp, q.get('opamp'));
+      return;
+    }
     if (q.get('fc')) els.fc.value = q.get('fc');
     if (q.get('cpart')) setSelect(els.cPart, q.get('cpart'));
     if (q.get('bias')) els.biasV.value = q.get('bias');
@@ -954,6 +1106,7 @@
       const resp = await fetch(api('/api/catalog'), { headers: AUTH });
       const data = await resp.json();
       catalog = data.items || [];
+      opamps = data.opamps || [];
     } catch (err) {
       showBanner(`料号目录加载失败：${err.message}`, 'warn');
     }

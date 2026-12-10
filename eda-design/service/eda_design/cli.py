@@ -1585,7 +1585,12 @@ def cmd_panel(args: argparse.Namespace) -> int:
 
     token = os.environ.get("EDA_DESIGN_TOKEN")
     base = f"http://{args.host}:{args.port}"
-    url = f"{base}/panel/" + (f"?token={token}" if token else "")
+    query = []
+    if args.topo != "rc_lpf":
+        query.append(f"topo={args.topo}")
+    if token:
+        query.append(f"token={token}")
+    url = f"{base}/panel/" + (("?" + "&".join(query)) if query else "")
     # 宿主 API 的 openIFrame(htmlFileName, …) 只接受**扩展包内**的 html 文件，
     # 不能直接把 <iframe src=…> 或远程 URL 传进去；真正的宿主接线是 `.eext`。
     snippet = (
@@ -1782,8 +1787,9 @@ def build_parser() -> argparse.ArgumentParser:
     pn.add_argument("--port", type=int, default=8765)
     pn.add_argument("--serve", action="store_true", help="顺带起服务（前台阻塞）")
     pn.add_argument("--bench", action="store_true", help="跑一次 solve+simulate 延迟实测")
-    pn.add_argument("--topo", default="rc_lpf", choices=["rc_lpf", "divider"],
-                    help="面板目前只覆盖 rc_lpf / divider")
+    pn.add_argument("--topo", default="rc_lpf",
+                    choices=["rc_lpf", "divider", "sallen_key"],
+                    help="面板覆盖 rc_lpf / divider / sallen_key（默认 rc_lpf）")
     pn.add_argument("--json", action="store_true")
     pn.set_defaults(func=cmd_panel)
 

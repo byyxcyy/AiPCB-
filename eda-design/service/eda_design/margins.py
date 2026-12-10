@@ -295,6 +295,169 @@ def for_divider(result: dict, mc: dict | None, parts: list[dict],
     return _rank(out)
 
 
+def for_sallen_key(result: dict, mc: dict | None, parts: list[dict],
+                   bias: dict | None, topo_meta: dict) -> list[Margin]:
+    """二阶 SK 的余量榜：fc 与 Q 是两个独立指标，运放余量单独一档。
+
+    与 RC 的差异（不能照搬）：
+    - Rl 不拉低增益、不进 fc：它只变成 Iout 要求（``result["opamp"]`` 里核对）；
+    - Q 必须单列：只盯 fc 时，E12 容值比会把 Q 推到 0.5 或 1.2，通带形状已经变了；
+    - 运放规格是「要求 vs 实测」，没有运放就没有可核对的数（info，不给"通过"）。
+    """
+    R1, R2 = float(result["R1"]), float(result["R2"])
+    C1, C2 = float(result["C1"]), float(result["C2"])
+    rs = float(result["rs_ohm"])
+    fc_act = float(result["fc_actual_hz"])
+    fc_t = float(result["fc_target_hz"])
+    q_act = float(result["q_actual"])
+    q_t = float(result["q_target"])
+    r_ref = max(R1, R2)
+    out: list[Margin] = []
+
+    # 1) −3 dB 频率偏离目标（2%：取整/绑定后的线）
+    err = abs(100.0 * (fc_act - fc_t) / fc_t)
+    out.append(_mk(
+        "fc", "−3 dB 偏离目标", "指标", actual=err, limit=2.0, direction="max",
+        unit="%", display=f"|Δfc| = {err:.2f}%", limit_display="≤ 2%",
+        warn_frac=0.5, kind="hard",
+        why="fc 由四颗元件共同决定；2% 是「这组料能不能用」的线",
+        source="sallen_key 判据：取整或绑定真实料后 fc 偏差 >2% 报错",
+        details={"fc_target_hz": fc_t, "fc_actual_hz": fc_act,
+                 "f0_hz": result.get("f0_hz")}))
+
+    # 2) Q 偏离目标（Q 是独立指标，不能当 fc 的附属品）
+    q_err = abs(100.0 * (q_act - q_t) / q_t)
+    out.append(_mk(
+        "q", "Q 偏离目标", "指标", actual=q_err, limit=10.0, direction="max",
+        unit="%", display=f"|ΔQ| = {q_err:.2f}%（Q {q_t:g}→{q_act:.4g}）",
+        limit_display="≤ 10%", warn_frac=0.5, kind="hard",
+        why="Q 决定通带峰值与过冲；只对 fc 会让等阻值设计的 Q 悄悄跑偏",
+        source="sallen_key 判据：取整后 Q 偏差 >10% 报错",
+        details={"q_target": q_t, "q_actual": q_act,
+                 "zeta": result.get("zeta")}))
+
+    # 3) 源阻抗占比（SK 按 Rs≈0 设计，Rs 会同时动 f0 与 Q）
+    if rs <= 0:
+        out.append(_mk(
+            "source", "源阻抗占比", "阻抗", actual=0.0, limit=r_ref / 20,
+            direction="max", unit="Ω", display="Rs = 0Ω（无源阻抗）",
+            limit_display=f"≤ {_ohm(r_ref/20)}", warn_frac=0.1, kind="hard",
+            margin_frac=1.0,
+            why="源阻抗与 R1 串联，参与决定 f0/Q；理想源下这一项不存在",
+            source="sallen_key 判据：Rs > R/20 报错"))
+    else:
+        ratio = rs / (r_ref / 20)
+        out.append(_mk(
+            "source", "源阻抗占比", "阻抗", actual=rs, limit=r_ref / 20,
+            direction="max", unit="Ω",
+            display=f"Rs = {_ohm(rs)}（占 R/20 的 {ratio*100:.1f}%）",
+            limit_display=f"≤ {_ohm(r_ref/20)}", warn_frac=0.1, kind="hard",
+            why="源阻抗与 R1 串联，参与决定 f0/Q；超过后实际 f0/Q 与设计值分家",
+            source="sallen_key 判据：Rs > R/20 报错",
+            details={"ratio": ratio, "f0_hz": result.get("f0_hz")}))
+
+    # 4) 容值比：C1/C2 越大，Q 对容差与寄生越敏感
+    ratio_c = C1 / C2
+    out.append(_mk(
+        "ratio", "容值比 C1/C2", "拓扑", actual=ratio_c, limit=100.0,
+        direction="max", unit="×", display=f"C1/C2 = {ratio_c:.3g}",
+        limit_display="≤ 100×", warn_frac=0.2, kind="hard",
+        why="等阻值时 Q=½√(C1/C2)；比值越大，Q 对容差/寄生越敏感，量产不建议",
+        source="sallen_key 判据：C1/C2 > 100 报错"))
+
+    # 5) 容差带覆盖（fc 与 Q 各一条；用 MC 的 p5/p95，不用四角包络）
+    if mc and mc.get("fc_p05_hz"):
+        lo_t, hi_t = 0.85 * fc_t, 1.15 * fc_t
+        p5, p95 = float(mc["fc_p05_hz"]), float(mc["fc_p95_hz"])
+        slack = min(p5 - lo_t, hi_t - p95)
+        out.append(_mk(
+            "band", "fc 容差带", "容差", actual=slack, limit=0.0, direction="min",
+            unit="Hz", display=f"p5–p95 = {_hz(p5)}–{_hz(p95)}",
+            limit_display=f"目标 ±15% = {_hz(lo_t)}–{_hz(hi_t)}",
+            warn_frac=0.2, kind="hard", margin_frac=slack / (0.15 * fc_t),
+            why="名义值命中不等于批次能命中；容差带越界说明要换料或收紧容差",
+            source=(f"Monte Carlo n={mc.get('n')}，分布：{mc.get('note', '未知')}"),
+            details={"p05_hz": p5, "p95_hz": p95, "lo_hz": lo_t, "hi_hz": hi_t,
+                     "spread_pct": mc.get("spread_pct")}))
+    if mc and mc.get("q_p05"):
+        lo_q, hi_q = 0.85 * q_t, 1.15 * q_t
+        p5, p95 = float(mc["q_p05"]), float(mc["q_p95"])
+        slack = min(p5 - lo_q, hi_q - p95)
+        out.append(_mk(
+            "band_q", "Q 容差带", "容差", actual=slack, limit=0.0, direction="min",
+            unit="", display=f"p5–p95 = {p5:.4g}–{p95:.4g}",
+            limit_display=f"目标 ±15% = {lo_q:.4g}–{hi_q:.4g}",
+            warn_frac=0.2, kind="hard", margin_frac=slack / (0.15 * q_t),
+            why="Q 的批次离散决定通带是否仍然平坦；±15% 是工程预算，不是厂商判据",
+            source=(f"Monte Carlo n={mc.get('n')}，分布：{mc.get('note', '未知')}"),
+            details={"q_p05": p5, "q_p95": p95, "q_spread_pct": mc.get("q_spread_pct")}))
+
+    # 6) 运放余量：requirements 是拓扑输出，这里逐条比"实测 / 要求"
+    op = result.get("opamp")
+    if not op:
+        out.append(_mk(
+            "opamp", "运放规格", "运放", actual=None, limit=1.0, direction="min",
+            unit="×", display="未绑定运放", limit_display="≥ 1×",
+            warn_frac=0.25, kind="info", margin_frac=1.0,
+            why="没有运放就没有可比对的规格；requirements 只是「需要什么」",
+            source="ADR-024：运放非理想性只在 requirements，不进仿真"))
+    else:
+        for row in op.get("rows") or []:
+            name = row["name"]
+            req, act = row.get("required"), row.get("actual")
+            mid = f"opamp_{name.lower()}"
+            label = f"运放 {name} 余量"
+            if row.get("applicable") is False:
+                out.append(_mk(
+                    mid, label, "运放", actual=None, limit=1.0, direction="min",
+                    unit="×", display="不适用（Rl=∞，无输出电流要求）",
+                    limit_display="≥ 1×", warn_frac=0.25, kind="info",
+                    margin_frac=1.0, why="没有负载就没有输出电流要求",
+                    source=op.get("source") or "requirements"))
+                continue
+            if req is None or act is None:
+                out.append(_mk(
+                    mid, label, "运放", actual=None, limit=1.0, direction="min",
+                    unit="×", display="未评估（缺运放规格或输出幅度）",
+                    limit_display="≥ 1×", warn_frac=0.25, kind="info",
+                    margin_frac=1.0,
+                    why="缺数据不给「通过」：unknown ≠ 满足",
+                    source=row.get("note") or op.get("source") or "requirements"))
+                continue
+            ratio = float(act) / float(req) if req else math.inf
+            out.append(_mk(
+                mid, label, "运放", actual=ratio, limit=1.0, direction="min",
+                unit="×", display=f"{_opamp_fmt(name, act)} / {_opamp_fmt(name, req)}"
+                                  f" = {ratio:.3g}×",
+                limit_display="≥ 1×", warn_frac=0.25, kind="hard",
+                why="规格不足时运放极点会侵蚀 Q、压摆率/输出电流会导致失真",
+                source=op.get("source") or "芯片库 / CLI 规格",
+                details={"required_si": req, "actual_si": act}))
+
+    # 7) 模型有效域
+    f_max = float((topo_meta.get("validity") or {}).get("f_max_hz") or 0) or None
+    if f_max:
+        out.append(_mk(
+            "validity", "模型有效域", "有效域", actual=fc_act, limit=f_max,
+            direction="max", unit="Hz", display=f"fc = {_hz(fc_act)}",
+            limit_display=f"≤ f_max = {_hz(f_max)}", warn_frac=0.5, kind="hard",
+            why="超出后运放 GBW 要求会先失效，解析模型不再可信",
+            source="topology.validity.f_max_hz"))
+
+    return _rank(out)
+
+
+def _opamp_fmt(name: str, value: float) -> str:
+    from .units import fmt
+    if name == "GBW":
+        return fmt(value, "Hz")
+    if name == "SR":
+        return f"{value / 1e6:.4g} V/µs"
+    if name == "Iout":
+        return f"{value * 1e3:.4g} mA"
+    return f"{value:.4g}"
+
+
 def _rank(items: list[Margin]) -> list[Margin]:
     order = {"fail": 0, "warn": 1, "ok": 2, "info": 3}
     return sorted(items, key=lambda x: (order.get(x.severity, 9), x.margin_frac))
