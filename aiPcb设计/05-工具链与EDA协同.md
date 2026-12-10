@@ -121,7 +121,7 @@ PDF 缓存在 `~/.easyeda-agent/datasheets/<LCSC>.pdf`，它的 sha256 写进芯
 | 坑 | 现象 | 处理 |
 |---|---|---|
 | 器件记录挂错手册 | `C7068840 TLV1117-33CDCYRG3` 的 datasheet 链接指向 **TLV767** 的 PDF（首行型号不一致） | 用首页型号核对 MPN，不一致就不入库；不做"型号差不多"的推断 |
-| 器件有记录但没有符号 | 两颗 LDO 的 `symbolName` 为空，`symbolUuid` 拿不到 | v0.14 不落图；`ldos.json` 里 `symbolUuid` 留空并在报告里点名，等回读后再补（ADR-026 的同一原则） |
+| 器件有记录但 `symbolName` 为空 | 两颗 LDO 的 `symbolName` 是空串，一度被读成"库里没有符号" | **字段缺失 ≠ 能力缺失**（2026-12-10 更正，见 [11 §1](11-LDO落图方案.md)）：`easyeda lib device get --uuid <deviceUuid>` 的 `association.symbolUuid` 只读可取得，符号存在。v0.14 没落图的真实原因是引脚归属与网络规划未做，不是缺符号 |
 
 ## 6. 实操坑（来自 easyeda-agent 的现场经验）
 
