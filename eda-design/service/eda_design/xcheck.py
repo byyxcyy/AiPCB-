@@ -400,6 +400,82 @@ def run_divider(vin: float, R1: float, R2: float, rl: float,
     return payload
 
 
+def run_canvas(deck: netlist.Deck, *, topology: str,
+               R: float | None = None, C: float | None = None,
+               rs: float | None = None, rl: float | None = None,
+               vin: float | None = None, vout_analytic: float | None = None,
+               r1: float | None = None, r2: float | None = None,
+               do_tran: bool = True, esl: float = 0.0,
+               tol_pct: float | None = None, workdir: Path) -> dict:
+    """直接跑"画布 deck"：连线来自 connectivity、数值来自器件属性。
+
+    与 ``run_rc_lpf`` 的区别只有一处：SPICE 侧的网表不再由本地模型生成。
+    解析侧仍用模型（它是对照组）；两者一致才说明画布上的电路就是模型算的那个。
+    """
+    engine = _engine()
+    problems = deck.check()
+    if problems:
+        raise spice.SpiceError("画布 deck 读回与自身声明不一致：" + "；".join(problems))
+    name = "canvas_rc_lpf.cir" if topology == "rc_lpf" else "canvas_divider.cir"
+    run = spice.run_deck(deck.text, Path(workdir), name=name)
+
+    out_node = deck.meta.get("out_node", "out")
+    in_node = deck.meta.get("source_node", "in")
+
+    if topology == "divider":
+        op = _read_plot(Path(workdir), deck.raws["op"])
+        v_out = float(op.get(f"v({out_node})")[0])
+        v_in = float(op.get(f"v({in_node})")[0])
+        i_in = float(op.get("i(Vin)")[0])
+        delta = _pct_delta(vout_analytic, v_out)
+        tol = LIMITS["ac_dc_gain_pct"] if tol_pct is None else tol_pct
+        payload = {
+            "topology": "divider", "engine": engine,
+            "deck": {"path": str(run.deck_path), "values": deck.values,
+                     "assertions": problems, "esl": 0.0,
+                     "origin": "canvas"},
+            "ac": None, "tran": None,
+            "op": {"v_in": v_in, "v_out": v_out, "i_source_a": i_in,
+                   "vout_analytic": vout_analytic, "vout_delta_pct": delta,
+                   "i_source_analytic_a": (-vin / (r1 + r2)
+                                           if vin is not None and r1 and r2 else None)},
+            "runtime_s": run.seconds,
+            "criteria": [_criteria_row(
+                "op_vout", delta, f"±{tol:g}%", delta is not None and abs(delta) <= tol)],
+            "notes": ["SPICE 侧网表由画布 connectivity + 器件 Value 生成",
+                      "分压是 DC 问题：只对工作点"],
+            "verdict": "match",
+        }
+        payload["verdict"] = "match" if all(c["pass"] for c in payload["criteria"]) else "mismatch"
+        return payload
+
+    if R is None or C is None or rs is None or rl is None:
+        raise spice.SpiceError("rc_lpf 画布对拍需要 R/C/rs/rl")
+    ac_plot = _read_plot(Path(workdir), deck.raws["ac"])
+    op_plot = _read_plot(Path(workdir), deck.raws["op"])
+    f = ac_plot.real(ac_plot.scale_name)
+    h_spice = ac_plot.get(f"v({out_node})")
+    if not ac_plot.is_complex:
+        raise spice.SpiceError("AC rawfile 不是复数格式（缺少 Flags: complex）")
+    ac = compare_ac(f, h_spice, R, C, rs, rl, esl)
+    v_in = float(op_plot.get(f"v({in_node})")[0])
+    v_out = float(op_plot.get(f"v({out_node})")[0])
+    dc_spice = v_out / v_in if v_in else float("nan")
+    dc_an = rc_lpf.dc_gain_of(R, rs, rl)
+    dc_delta = _pct_delta(dc_an, dc_spice)
+    tran = None
+    if do_tran and "tran" in deck.raws:
+        tp = _read_plot(Path(workdir), deck.raws["tran"])
+        tran = compare_tran(tp.real(tp.scale_name),
+                            [float(x) for x in tp.get(f"v({out_node})")],
+                            [float(x) for x in tp.get("i(Vin)")],
+                            R, C, rs, rl, esl)
+    return _assemble("rc_lpf", engine, deck, run, ac, tran,
+                     {"dc_gain_analytic": dc_an, "dc_gain_spice": dc_spice,
+                      "dc_delta_pct": dc_delta},
+                     esl=esl, tol_pct=tol_pct, workdir=Path(workdir))
+
+
 def _assemble(topo: str, engine: dict, deck: netlist.Deck, run: spice.RunResult,
               ac: dict, tran: dict | None, dc: dict, *, esl: float,
               tol_pct: float | None, workdir: Path) -> dict:
@@ -418,6 +494,8 @@ def _assemble(topo: str, engine: dict, deck: netlist.Deck, run: spice.RunResult,
         "解析通路 = topologies/rc_lpf.py 的传递函数；SPICE 通路 = 同一组元件值的 ngspice 网表",
         "网表在建图后已读回核对元件值（不一致会直接报错，不会继续比较）",
     ]
+    if deck.origin == "canvas":
+        notes.insert(0, "SPICE 侧网表由画布 connectivity + 器件 Value 生成（不是本地模型）")
     # fc 只在两条曲线都能找到 −3 dB 点时比较；都没有就明确写“未比较”，
     # 只有一路有则说明两路不是同一个电路，判失败。
     if ac["fc_delta_pct"] is not None:
@@ -459,7 +537,8 @@ def _assemble(topo: str, engine: dict, deck: netlist.Deck, run: spice.RunResult,
         "topology": topo,
         "engine": engine,
         "deck": {"path": str(run.deck_path), "values": deck.values,
-                 "assertions": deck.check(), "esl": esl},
+                 "assertions": deck.check(), "esl": esl,
+                 "origin": deck.origin},
         "ac": ac, "tran": tran, "op": dc,
         "runtime_s": run.seconds,
         "criteria": rows,

@@ -15,7 +15,7 @@ from eda_design.topologies import rc_lpf
 
 def _write_table(parts: list[dict]) -> Path:
     tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
-    json.dump({"schemaVersion": 2, "parts": parts}, tmp, ensure_ascii=False)
+    json.dump({"schemaVersion": 3, "parts": parts}, tmp, ensure_ascii=False)
     tmp.close()
     return Path(tmp.name)
 
@@ -52,7 +52,7 @@ class TestValidation(unittest.TestCase):
     def test_real_table_loads(self):
         table = ParamTable()
         st = table.stats()
-        self.assertEqual(st["schema_version"], 2)
+        self.assertEqual(st["schema_version"], 3)
         self.assertEqual(st["count"], 21)
         self.assertGreaterEqual(st["known_pct"], 0.80)
         self.assertEqual(st["applicable_known_pct"], 1.0)
@@ -119,10 +119,20 @@ class TestComparability(unittest.TestCase):
 
 
 class TestBiasCurve(unittest.TestCase):
-    def _cap(self, curve, status="collected"):
-        return ParamRecord(**_base(kind="capacitor", value="10uF",
-                                   tolerance="±10%", dc_bias=curve,
-                                   dc_bias_status=status))
+    META = {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {"temperature_c": 25.0, "frequency_hz": 1000.0,
+                       "ac_level_vrms": 1.0},
+        "source_url": "https://example.invalid/part", "fetched_at": "2026-12-10",
+    }
+
+    def _cap(self, curve, with_meta=True, **over):
+        kw = dict(kind="capacitor", value="10uF", tolerance="±10%", dc_bias=curve)
+        if with_meta:
+            kw["dc_bias_meta"] = dict(self.META)
+        kw.update(over)
+        return ParamRecord(**_base(**kw))
 
     def test_interpolation(self):
         rec = self._cap([[0, 1.0], [3.3, 0.5]])
@@ -131,7 +141,7 @@ class TestBiasCurve(unittest.TestCase):
         self.assertAlmostEqual(ratio, 0.75)
 
     def test_missing_curve_is_not_one(self):
-        rec = self._cap(None, status="no_part_specific_curve")
+        rec = self._cap(None, dc_bias_status="no_part_specific_curve")
         ratio, status = rec.dc_bias_factor(3.3)
         self.assertIsNone(ratio)
         self.assertIn("未采集", status)
@@ -142,6 +152,98 @@ class TestBiasCurve(unittest.TestCase):
         self.assertIsNone(ratio)
         self.assertIn("超出", status)
 
+    def test_conditions_are_human_readable(self):
+        self.assertEqual(self._cap([[0, 1.0]]).dc_bias_conditions(), "25℃ / 1kHz / 1Vrms")
+        rec = self._cap([[0, 1.0]], dc_bias_meta={"conditions": {"frequency_hz": 1e6}})
+        self.assertEqual(rec.dc_bias_conditions(), "1MHz")
+
+    # ---- 真实参数表里的曲线 ----
+
+    def test_every_collected_curve_is_traceable(self):
+        table = ParamTable()
+        with_curve = [r for r in table.records.values() if r.has_dc_bias]
+        self.assertEqual(len(with_curve), 8, "8 只三星电容应有曲线")
+        for rec in with_curve:
+            meta = rec.dc_bias_meta
+            self.assertTrue(meta.get("source_url"), rec.lcsc)
+            self.assertTrue(meta.get("conditions"), rec.lcsc)
+            self.assertTrue(meta.get("fetched_at"), rec.lcsc)
+            self.assertEqual(len(meta.get("curve_sha256", "")), 64, rec.lcsc)
+            self.assertEqual(meta.get("points"), len(rec.dc_bias), rec.lcsc)
+            self.assertEqual(rec.dc_bias_status, "vendor_datasheet_curve", rec.lcsc)
+
+    def test_collected_curves_are_well_formed(self):
+        for rec in ParamTable().records.values():
+            if not rec.has_dc_bias:
+                continue
+            xs, rs = [p[0] for p in rec.dc_bias], [p[1] for p in rec.dc_bias]
+            self.assertEqual(xs[0], 0.0, rec.lcsc)
+            self.assertAlmostEqual(rs[0], 1.0, places=6, msg=rec.lcsc)
+            self.assertTrue(all(b > a for a, b in zip(xs, xs[1:])), rec.lcsc)
+            self.assertTrue(all(0 < r <= 1.5 for r in rs), rec.lcsc)
+            rated = float(str(rec.conditions["voltage_rating"]).rstrip("V"))
+            self.assertAlmostEqual(xs[-1], rated, places=6, msg=rec.lcsc)
+
+    def test_c0g_has_no_bias_derating(self):
+        """Class I（C0G）在偏压下不降容；这条能证明 ΔC 轴没读反。"""
+        rec = ParamTable().require("C26409")          # 100pF C0G 0402 50V
+        self.assertTrue(all(r == 1.0 for _, r in rec.dc_bias))
+
+    def test_high_cap_x5r_does_derate(self):
+        """Class II 高容值在额定电压下必然大幅降容，与 C0G 形成对照。"""
+        table = ParamTable()
+        for lcsc in ("C15849", "C19702", "C15850", "C602037", "C1779"):
+            rec = table.require(lcsc)
+            ratio, status = rec.dc_bias_factor(rec.dc_bias_range[1])
+            self.assertEqual(status, "ok", lcsc)
+            self.assertLess(ratio, 0.2, f"{lcsc} 额定电压下仍 >20%，曲线可疑")
+
+    def test_pinned_values(self):
+        """钉住几个点：数据被误改/重取时报警，而不是悄悄漂移。"""
+        table = ParamTable()
+        cases = [("C19702", 5.0, 0.283), ("C15850", 5.0, 0.497),
+                 ("C602037", 3.3, 0.630), ("C1779", 3.3, 0.839)]
+        for lcsc, v, want in cases:
+            got, _ = table.require(lcsc).dc_bias_factor(v)
+            self.assertAlmostEqual(got, want, places=3, msg=f"{lcsc}@{v}V")
+
+    # ---- 不合格的曲线必须被拒（ADR-002） ----
+
+    def test_curve_without_source_is_rejected(self):
+        part = _base("C9", kind="capacitor", value="10uF", tolerance="±10%",
+                     dc_bias=[[0, 1.0], [3.3, 0.5]])
+        with self.assertRaises(ParamError) as ctx:
+            ParamTable(_write_table([part]))
+        self.assertIn("source_url", str(ctx.exception))
+
+    def test_non_monotonic_curve_is_rejected(self):
+        part = self._part_with_curve([[0, 1.0], [5.0, 0.5], [3.3, 0.6]])
+        with self.assertRaises(ParamError) as ctx:
+            ParamTable(_write_table([part]))
+        self.assertIn("严格递增", str(ctx.exception))
+
+    def test_curve_must_start_at_zero(self):
+        part = self._part_with_curve([[0.5, 1.0], [3.3, 0.6]])
+        with self.assertRaises(ParamError) as ctx:
+            ParamTable(_write_table([part]))
+        self.assertIn("必须从 0V 起", str(ctx.exception))
+
+    def test_curve_ratio_out_of_bounds_is_rejected(self):
+        part = self._part_with_curve([[0, 1.0], [3.3, 2.0]])
+        with self.assertRaises(ParamError) as ctx:
+            ParamTable(_write_table([part]))
+        self.assertIn("保持率", str(ctx.exception))
+
+    def test_single_point_curve_is_rejected(self):
+        part = self._part_with_curve([[0, 1.0]])
+        with self.assertRaises(ParamError) as ctx:
+            ParamTable(_write_table([part]))
+        self.assertIn("至少 2 个点", str(ctx.exception))
+
+    def _part_with_curve(self, curve):
+        return _base("C9", kind="capacitor", value="10uF", tolerance="±10%",
+                     dc_bias=curve, dc_bias_meta=dict(self.META))
+
 
 class TestAudit(unittest.TestCase):
     def test_real_table_audit_gate(self):
@@ -151,7 +253,15 @@ class TestAudit(unittest.TestCase):
 
     def test_missing_curve_is_flagged(self):
         au = ParamTable().audit()
-        self.assertTrue(any("C15850" in w and "偏压曲线" in w for w in au["warn"]))
+        # 唯一还缺曲线的电容：跨厂商的 100nF（YAGEO），仍是显式缺口
+        self.assertTrue(any("C14663" in w and "偏压曲线" in w for w in au["warn"]))
+        # 已采集的不许再被当成缺口
+        self.assertFalse(any("C15850" in w and "偏压曲线" in w for w in au["warn"]))
+
+    def test_bias_coverage_in_stats(self):
+        st = ParamTable().stats()
+        self.assertEqual(st["capacitors"], 9)
+        self.assertEqual(st["with_dc_bias"], 8)
 
     def test_missing_source_is_hard(self):
         path = _write_table([_base(source=None)])
@@ -227,6 +337,54 @@ class TestReportSection(unittest.TestCase):
         md = report.to_markdown(rep)
         self.assertNotIn("缺曲线", md)
         self.assertIn("直流偏压降容", md)
+
+    def test_operating_point_section(self):
+        rep = report.design_report(
+            {"topology": "rc_lpf", "warnings": []},
+            {"operating_point": {
+                "bias": {"voltage_v": 5.0, "factor": 0.283,
+                         "c_nominal_f": 1e-5, "c_effective_f": 2.83e-6,
+                         "c_nominal_human": "10uF",
+                         "lcsc": "C19702", "mpn": "CL10A106KP8NNNC",
+                         "curve_conditions": "25℃ / 1kHz", "interpolation": "linear",
+                         "source_url": "https://example/x", "curve_sha256": "a" * 64,
+                         "note": "确定性乘子"},
+                "temperature_c": 85.0, "tempco_ppm_per_c": 100,
+                "temperature_extra_fraction": 0.006,
+                "temperature_note": "电阻温漂进 MC"}})
+        md = report.to_markdown(rep)
+        self.assertIn("## 工作点：偏压与温度", md)
+        self.assertIn("10uF → 2.83uF", md)
+        self.assertIn("85 ℃", md)
+        self.assertIn("偏压降容（已按 5V 工作点乘入", md)
+
+    def test_distribution_line_in_tolerance_section(self):
+        rep = report.design_report(
+            {"topology": "rc_lpf", "warnings": []},
+            {"tolerances": {"R": {"display": "±1%", "source": "参数表",
+                                  "dist": "normal（规格限 = 3σ，截断）",
+                                  "dist_source": "工程假设"}}})
+        md = report.to_markdown(rep)
+        self.assertIn("分布: normal", md)
+        self.assertIn("工程假设", md)
+
+    def test_canvas_deck_section(self):
+        info = {
+            "page": {"uuid": "P1", "label": "P1"},
+            "mapping": {"R1": "R3", "R2": "R4"},
+            "canvas_deck": {"path": "out/deck/x/canvas.cir"},
+            "criteria": [
+                {"name": "canvas_structure", "value": "同构",
+                 "limit": "节点可改名后等价", "pass": True},
+            ],
+            "verdict": "match",
+        }
+        rep = report.design_report({"topology": "divider", "warnings": []},
+                                   {"canvas_deck": info})
+        md = report.to_markdown(rep)
+        self.assertIn("## 画布网表", md)
+        self.assertIn("canvas_structure", md)
+        self.assertIn("同一个电路", md)
 
 
 if __name__ == "__main__":

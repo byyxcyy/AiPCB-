@@ -16,7 +16,7 @@ import json
 import unittest
 from unittest import mock
 
-from eda_design import canvas, design, playbook, reconcile
+from eda_design import canvas, design, netlist, playbook, reconcile
 
 RESULT = {
     "topology": "rc_lpf",
@@ -323,6 +323,74 @@ class CanvasChannelTest(unittest.TestCase):
         with mock.patch.object(canvas, "run_easyeda", runner):
             with self.assertRaises(canvas.CanvasUnavailable):
                 canvas.read_page("PAGE1")
+
+
+DIV_RESULT = {
+    "topology": "divider",
+    "R1": 4700.0, "R2": 10000.0,
+    "R1_human": "4.7kΩ", "R2_human": "10kΩ",
+    "vin": 5.0, "vout_target": 3.4, "vout_actual": 3.39052,
+    "rl_ohm": 1_000_000.0,
+}
+
+DIV_META = {
+    "R1": {"lcsc": "C23162", "mpn": "0603WAF4701T5E", "value": "4.7kΩ",
+           "libraryUuid": "LIB", "uuid": "DEVR1"},
+    "R2": {"lcsc": "C25804", "mpn": "0603WAF1002T5E", "value": "10kΩ",
+           "libraryUuid": "LIB", "uuid": "DEVR2"},
+}
+
+
+def _div_design() -> design.Design:
+    return design.divider_design(DIV_RESULT, refs={"R1": "R3", "R2": "R4"},
+                                 part_meta=DIV_META)
+
+
+class DividerDesignTest(unittest.TestCase):
+    def test_nets_and_externals(self):
+        d = _div_design()
+        self.assertEqual([p.ref for p in d.parts], ["R3", "R4"])
+        self.assertEqual(d.pin_net("R3", "1"), "VIN")
+        self.assertEqual(d.pin_net("R3", "2"), "VOUT")
+        self.assertEqual(d.pin_net("R4", "1"), "VOUT")
+        self.assertEqual(d.pin_net("R4", "2"), "GND")
+        self.assertEqual(d.net_by_name("VIN").kind, "power")
+        self.assertEqual([e.role for e in d.externals], ["Vin", "Rl"])
+
+    def test_deck_cross_check_uses_same_numbers(self):
+        d = _div_design()
+        deck = netlist.divider_deck(5.0, 4700.0, 10000.0, 1e6)
+        self.assertEqual(deck.check(), [])
+        self.assertEqual(d.assert_deck_matches(deck.values), [])
+
+    def test_playbook_places_both_resistors(self):
+        pb = playbook.build(_div_design(), "PAGE1")
+        ids = [s["id"] for s in pb["steps"]]
+        self.assertIn("place-R3", ids)
+        self.assertIn("place-R4", ids)
+        flags = {s["id"]: s["flags"] for s in pb["steps"] if "run" in s}
+        self.assertEqual(flags["net-R3-1"]["kind"], "power")
+        self.assertEqual(flags["net-R4-2"]["kind"], "ground")
+        self.assertEqual(pb["steps"][-1]["assert"]["$.nets"], "len==3")
+
+    def test_reconcile_match(self):
+        read = _read({"R3": {"1": "VIN", "2": "VOUT"},
+                      "R4": {"1": "VOUT", "2": "GND"}},
+                     lcsc={"R3": "C23162", "R4": "C25804"})
+        values = {"R3": {"lcsc": "C23162", "value": "4.7kΩ"},
+                  "R4": {"lcsc": "C25804", "value": "10kΩ"}}
+        payload = reconcile.compare(_div_design(), read, values, _check())
+        self.assertEqual(payload["verdict"], "match", payload["diff"])
+
+    def test_reconcile_catches_swapped_pin(self):
+        read = _read({"R3": {"1": "VIN", "2": "VOUT"},
+                      "R4": {"1": "GND", "2": "VOUT"}},
+                     lcsc={"R3": "C23162", "R4": "C25804"})
+        values = {"R3": {"lcsc": "C23162", "value": "4.7kΩ"},
+                  "R4": {"lcsc": "C25804", "value": "10kΩ"}}
+        payload = reconcile.compare(_div_design(), read, values, _check())
+        self.assertEqual(payload["verdict"], "mismatch")
+        self.assertTrue(any("R4.1" in d for d in payload["diff"]))
 
 
 if __name__ == "__main__":

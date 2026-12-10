@@ -38,6 +38,47 @@ class ParamError(ValueError):
     """参数表数据或用法错误（不可静默降级）。"""
 
 
+# 容差分布：只接受能说清来源的分布假设。
+# - uniform : 规格限内均匀（最保守的上限估计，等同于"只知道限值"）
+# - normal  : 以规格限为 Nσ 的截断正态（默认 3σ）；N 与截断必须显式写出
+DIST_KINDS = ("uniform", "normal")
+
+
+def parse_tolerance_dist(raw) -> dict | None:
+    """解析 ``tolerance_dist``；缺省返回 None（由调用方决定用什么默认口径）。"""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = {"kind": raw}
+    if not isinstance(raw, dict):
+        raise ParamError(f"tolerance_dist 必须是对象，收到 {raw!r}")
+    kind = str(raw.get("kind") or "").strip().lower()
+    if kind not in DIST_KINDS:
+        raise ParamError(f"tolerance_dist.kind 必须是 {DIST_KINDS} 之一，收到 {kind!r}")
+    source = str(raw.get("source") or "").strip()
+    if not source:
+        raise ParamError("tolerance_dist 缺 source（分布是假设，必须写明依据；ADR-018）")
+    out = {"kind": kind, "source": source}
+    if kind == "normal":
+        sigmas = raw.get("sigmas_at_limit", 3.0)
+        try:
+            sigmas = float(sigmas)
+        except (TypeError, ValueError) as exc:
+            raise ParamError(f"tolerance_dist.sigmas_at_limit 非数值: {sigmas!r}") from exc
+        if sigmas <= 0:
+            raise ParamError("tolerance_dist.sigmas_at_limit 必须 > 0")
+        out["sigmas_at_limit"] = sigmas
+        out["truncate"] = bool(raw.get("truncate", True))
+    return out
+
+
+def _rated_voltage(rec: "ParamRecord") -> float | None:
+    """从 conditions.voltage_rating（如 '25V'）取额定电压数值；缺则 None。"""
+    text = str((rec.conditions or {}).get("voltage_rating") or "")
+    m = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)", text)
+    return float(m.group(1)) if m else None
+
+
 def parse_tolerance(text: str | float | int | None) -> float | None:
     """'±10%' → 0.10；None → None（unknown，不是 0）。"""
     if text is None:
@@ -61,11 +102,14 @@ class ParamRecord:
     kind: str
     value: str | None = None
     tolerance: str | None = None
+    tolerance_dist: dict | None = None
     manufacturer: str | None = None
     conditions: dict = field(default_factory=dict)
     specs: dict = field(default_factory=dict)
     dc_bias: list | None = None
     dc_bias_status: str | None = None
+    dc_bias_note: str | None = None
+    dc_bias_meta: dict = field(default_factory=dict)
     source: str | None = None
     datasheet: dict = field(default_factory=dict)
     verified: str | None = None
@@ -84,6 +128,20 @@ class ParamRecord:
     @property
     def tolerance_frac(self) -> float | None:
         return parse_tolerance(self.tolerance)
+
+    @property
+    def distribution(self) -> dict | None:
+        """容差分布假设；None = 参数表没给分布（不假装知道）。"""
+        return parse_tolerance_dist(self.tolerance_dist)
+
+    @property
+    def tolerance_sigma(self) -> float | None:
+        """normal 分布下 1σ 的分数；未声明或 uniform 返回 None。"""
+        dist = self.distribution
+        tol = self.tolerance_frac
+        if not dist or dist["kind"] != "normal" or tol is None:
+            return None
+        return tol / dist["sigmas_at_limit"]
 
     @property
     def has_source(self) -> bool:
@@ -115,6 +173,38 @@ class ParamRecord:
             raise ParamError(f"{self.lcsc} 的 value {self.value!r} 无法解析: {exc}") from exc
 
     # ---- 偏压曲线 ----
+    @property
+    def has_dc_bias(self) -> bool:
+        return bool(self.dc_bias)
+
+    @property
+    def dc_bias_range(self) -> tuple[float, float] | None:
+        if not self.dc_bias:
+            return None
+        pts = sorted((float(v), float(r)) for v, r in self.dc_bias)
+        return pts[0][0], pts[-1][0]
+
+    def dc_bias_conditions(self) -> str:
+        """曲线的测量条件（温度/频率/交流电平），缺一不可比。"""
+        meta = self.dc_bias_meta or {}
+        c = meta.get("conditions") or {}
+        if not c:
+            return "条件未知"
+        parts = []
+        if c.get("temperature_c") is not None:
+            parts.append(f"{float(c['temperature_c']):g}℃")
+        if c.get("frequency_hz") is not None:
+            f = float(c["frequency_hz"])
+            if f >= 1e6:
+                parts.append(f"{f/1e6:g}MHz")
+            elif f >= 1e3:
+                parts.append(f"{f/1e3:g}kHz")
+            else:
+                parts.append(f"{f:g}Hz")
+        if c.get("ac_level_vrms") is not None:
+            parts.append(f"{float(c['ac_level_vrms']):g}Vrms")
+        return " / ".join(parts) if parts else "条件未知"
+
     def dc_bias_factor(self, voltage: float) -> tuple[float | None, str]:
         """给定偏压返回容值保持率；缺曲线/超范围返回 None 与原因。"""
         if self.kind != "capacitor":
@@ -137,6 +227,46 @@ class ParamRecord:
                 return r0 + (r1 - r0) * k, "ok"
         return None, "插值失败"
 
+    def dc_bias_assessment(self, voltage: float,
+                           temperature_c: float | None = None) -> dict:
+        """偏压工作点的完整判定：保持率 + 条件 + 为什么能用/不能用。
+
+        ADR-016 的接入前提是"交代清楚工作点从哪来、温度怎么处理"。
+        这里把温度写进判定：曲线只在它的测量温度下成立；给一个不同温度又
+        没有 TCC×DC bias 模型时，宁可返回不可评估，也不外推。
+        """
+        meta = self.dc_bias_meta or {}
+        cond = meta.get("conditions") or {}
+        curve_temp = cond.get("temperature_c")
+        out = {
+            "lcsc": self.lcsc,
+            "voltage_v": float(voltage),
+            "temperature_c": None if temperature_c is None else float(temperature_c),
+            "curve_temperature_c": None if curve_temp is None else float(curve_temp),
+            "curve_conditions": self.dc_bias_conditions() if self.has_dc_bias else None,
+            "source_url": meta.get("source_url"),
+            "curve_sha256": meta.get("curve_sha256"),
+            "interpolation": "linear" if self.has_dc_bias else None,
+            "factor": None,
+            "status": "",
+            "temperature_ok": None,
+        }
+        ratio, status = self.dc_bias_factor(voltage)
+        if ratio is None:
+            out["status"] = status
+            return out
+        if (temperature_c is not None and curve_temp is not None
+                and abs(float(temperature_c) - float(curve_temp)) > 1.0):
+            out["status"] = (
+                f"温度 {float(temperature_c):g}℃ 与曲线条件 {float(curve_temp):g}℃ 不同；"
+                "温度-偏压耦合（TCC×DC bias）未建模，不能外推")
+            out["temperature_ok"] = False
+            return out
+        out["factor"] = ratio
+        out["status"] = "ok"
+        out["temperature_ok"] = True
+        return out
+
     # ---- 溯源 ----
     def provenance(self, role: str | None = None) -> dict:
         ds = self.datasheet or {}
@@ -148,6 +278,8 @@ class ParamRecord:
             "value": self.value,
             "tolerance": self.tolerance,
             "tolerance_frac": self.tolerance_frac,
+            "tolerance_dist": self.distribution,
+            "tolerance_sigma": self.tolerance_sigma,
             "conditions": self.conditions,
             "source": self.source,
             "datasheet_url": ds.get("url"),
@@ -155,8 +287,12 @@ class ParamRecord:
             "datasheet_sha256": ds.get("sha256"),
             "verified": self.verified,
             "fetched_at": self.fetched_at,
-            "has_dc_bias": bool(self.dc_bias),
+            "has_dc_bias": self.has_dc_bias,
             "dc_bias_status": self.dc_bias_status,
+            "dc_bias_note": self.dc_bias_note,
+            "dc_bias_range": self.dc_bias_range,
+            "dc_bias_conditions": (self.dc_bias_conditions() if self.has_dc_bias else None),
+            "dc_bias_meta": self.dc_bias_meta or None,
         }
         if role:
             d["role"] = role
@@ -213,6 +349,17 @@ class ParamTable:
                     parse_tolerance(rec.tolerance)
                 except ParamError as exc:
                     self.errors.append(f"{rec.lcsc}: {exc}")
+            if rec.tolerance_dist is not None:
+                try:
+                    dist = parse_tolerance_dist(rec.tolerance_dist)
+                except ParamError as exc:
+                    self.errors.append(f"{rec.lcsc}: {exc}")
+                    dist = None
+                if dist is None:
+                    self.errors.append(f"{rec.lcsc}: tolerance_dist 为空")
+                elif rec.tolerance is None:
+                    self.errors.append(
+                        f"{rec.lcsc}: 有 tolerance_dist 但缺 tolerance（分布没有分母）")
             if not isinstance(rec.conditions, dict):
                 self.errors.append(f"{rec.lcsc}: conditions 必须是对象")
             if not isinstance(rec.specs, dict):
@@ -230,13 +377,40 @@ class ParamTable:
                         self.errors.append(
                             f"{rec.lcsc}: value={rec.value!r} 与 specs.{key}={spec_val} 不一致")
             if rec.dc_bias:
-                try:
-                    pts = [[float(v), float(r)] for v, r in rec.dc_bias]
-                except (TypeError, ValueError):
-                    self.errors.append(f"{rec.lcsc}: dc_bias 必须是 [[V, ratio], ...]")
-                    continue
-                if any(r <= 0 for _, r in pts):
-                    self.errors.append(f"{rec.lcsc}: dc_bias 的保持率必须为正")
+                self._validate_curve(rec)
+
+    def _validate_curve(self, rec: ParamRecord) -> None:
+        """曲线必须是"可追溯的曲线"：有来源、有条件、坐标自洽。
+
+        ADR-002：宁可标"未采集"，也不接受一条说不清出处的曲线。
+        """
+        name = rec.lcsc
+        try:
+            pts = [[float(v), float(r)] for v, r in rec.dc_bias]
+        except (TypeError, ValueError):
+            self.errors.append(f"{name}: dc_bias 必须是 [[V, ratio], ...]")
+            return
+        if len(pts) < 2:
+            self.errors.append(f"{name}: dc_bias 至少 2 个点（否则等于一个假设）")
+        if any(r <= 0 or r > 1.5 for _, r in pts):
+            self.errors.append(f"{name}: dc_bias 的保持率必须在 (0, 1.5]")
+        xs = [v for v, _ in pts]
+        if any(b <= a for a, b in zip(xs, xs[1:])):
+            self.errors.append(f"{name}: dc_bias 电压必须严格递增")
+        if xs and abs(xs[0]) > 1e-9:
+            self.errors.append(f"{name}: dc_bias 必须从 0V 起（首点 {xs[0]:g}V）")
+        if pts and pts[0][1] > 1.02:
+            self.errors.append(f"{name}: 0V 保持率应≈1.0，收到 {pts[0][1]:g}")
+        meta = rec.dc_bias_meta or {}
+        if not meta.get("source_url"):
+            self.errors.append(f"{name}: 有曲线但缺 dc_bias_meta.source_url（不可追溯，按 ADR-002 拒绝）")
+        if not (meta.get("conditions") or {}):
+            self.errors.append(f"{name}: 有曲线但缺 dc_bias_meta.conditions（条件不可比）")
+        if not meta.get("fetched_at"):
+            self.errors.append(f"{name}: 有曲线但缺 dc_bias_meta.fetched_at")
+        sha = str(meta.get("curve_sha256") or "")
+        if len(sha) != 64:
+            self.errors.append(f"{name}: 有曲线但缺 dc_bias_meta.curve_sha256（无法判断数据是否漂移）")
 
     # ---- 查询 ----
     def get(self, lcsc: str) -> ParamRecord | None:
@@ -310,6 +484,9 @@ class ParamTable:
             "applicable_known_pct": (len(applicable_known) / len(applicable)) if applicable else 1.0,
             "with_source": sum(1 for r in recs if r.has_source),
             "with_datasheet_pages": sum(1 for r in recs if r.has_datasheet_pages),
+            "with_dc_bias": sum(1 for r in recs if r.has_dc_bias),
+            "with_distribution": sum(1 for r in recs if r.distribution),
+            "capacitors": sum(1 for r in recs if r.kind == "capacitor"),
             "by_kind": kinds,
         }
 
@@ -333,10 +510,19 @@ class ParamTable:
                 warn.append(f"{r.lcsc}: 无手册页码（{note}）")
             if not r.known and r.tolerance_applies:
                 warn.append(f"{r.lcsc}: 容差未知，不参与容差分析")
-            if (r.kind == "capacitor" and r.tolerance_applies
-                    and (r.specs or {}).get("capacitance_f", 0) >= 1e-6
-                    and not r.dc_bias):
-                warn.append(f"{r.lcsc}（{r.value}）: 缺偏压曲线，偏压降容未评估")
+            if (r.kind in ("resistor", "capacitor") and r.tolerance_frac is not None
+                    and not r.distribution):
+                warn.append(f"{r.lcsc}: 未声明容差分布，Monte Carlo 用均匀分布"
+                            "（仅上限估计；ADR-018）")
+            if r.kind == "capacitor" and not r.dc_bias:
+                extra = f"；{r.dc_bias_note}" if r.dc_bias_note else ""
+                warn.append(f"{r.lcsc}（{r.value}）: 缺偏压曲线，偏压降容未评估{extra}")
+            elif r.kind == "capacitor" and r.dc_bias:
+                hi = (r.dc_bias_range or (0.0, 0.0))[1]
+                rated = _rated_voltage(r)
+                if rated is not None and hi + 1e-9 < rated:
+                    warn.append(f"{r.lcsc}（{r.value}）: 偏压曲线只到 {hi:g}V，"
+                                f"额定 {rated:g}V，以上不可评估")
         return {
             "ok": not hard,
             "known_threshold": known_threshold,

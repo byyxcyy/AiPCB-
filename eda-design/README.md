@@ -1,34 +1,39 @@
 # eda-design
 
-原理图设计求解器：**指标 → 数学模型 → 元件值 → 仿真曲线 → 可审计报告**。
+原理图设计求解器：**指标 → 数学模型 → 元件值 → 仿真 → 落图 → 对账**。
 数值全部来自求解器，不由语言模型估算；EDA 读写走 `easyeda` CLI 单一入口。
 
-## 现在的形态（v0.4，可跑）
+一条原则贯穿全部实现：**"判据通过"只说明在判据的定义下没超限，不等于整机正确**。
+所以每个结论都带来源、条件与未覆盖项，失败就报错，不写成"大致一致"。
+
+## 现在的形态（v0.6，可跑）
 
 ```
 eda-design/
 ├─ bin/eda-design            启动器（纯 PYTHONPATH，无需安装）
 ├─ tools/fetch_ngspice.sh    解包 ngspice 到 .tools/（不需要 root）
+├─ tools/fetch_dc_bias.py    取厂商 DC bias 曲线 → 参数表（规格核对 + 双源比对 + 坐标校验）
+├─ tools/verify_params.py    参数表与 EasyEDA 库记录逐项核对
 ├─ data/
 │  ├─ topologies/*.json      拓扑契约：端口/变量/模型/有效域/已知问题/成熟度
-│  └─ params/params.json     参数表：21 个常用料，值/条件/容差/来源/日期
+│  └─ params/params.json     参数表：21 个常用料，值/条件/容差/分布/来源/日期/偏压曲线
 ├─ service/eda_design/
 │  ├─ units.py               1k / 4k7 / 100n / 2.2u 解析与格式化
 │  ├─ series.py              E12/E24/E96 取整与候选枚举
-│  ├─ params.py              参数表：校验、溯源、条件可比、偏压曲线、审计
+│  ├─ params.py              参数表：校验、溯源、条件可比、容差分布、偏压曲线、审计
 │  ├─ topologies/            每个拓扑一个求解器（纯函数）
-│  ├─ simulate.py            AC 扫频 + 容差包络 + Monte Carlo + PNG
-│  ├─ netlist.py             求解结果 → SPICE deck + 元件值读回核对
+│  ├─ simulate.py            AC 扫频 + 容差包络 + Monte Carlo（分布取自参数表）+ PNG
+│  ├─ netlist.py             模型 deck（求解结果 → SPICE）+ 画布 deck（connectivity → SPICE）
 │  ├─ spice.py               ngspice 定位/批处理/ASCII rawfile 解析
-│  ├─ xcheck.py              解析法 vs ngspice 对拍（AC/瞬态/工作点）
+│  ├─ xcheck.py              解析法 vs ngspice 对拍（AC/瞬态/工作点；可改喂画布 deck）
 │  ├─ design.py              设计网表：板内器件 / 板外边界 / 网络类型
 │  ├─ playbook.py            设计网表 → sch apply playbook（纯函数，可复现）
 │  ├─ canvas.py              easyeda CLI 薄封装（防串页、工具失败≠通过）
 │  ├─ reconcile.py           落图对账：8 条判据，画布 vs 设计网表
 │  ├─ report.py              设计报告（每数字带公式/来源/对拍/对账结论）
 │  ├─ server.py              本地 HTTP（/health /solve /simulate /xcheck）
-│  └─ cli.py                 solve / simulate / xcheck / layout / reconcile / params / doctor / serve
-└─ service/tests/            回归测试（88 个；无 ngspice/EDA 时相关集成测试自动跳过）
+│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / doctor / serve
+└─ service/tests/            回归测试（146 个；无 ngspice/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -49,11 +54,20 @@ bin/eda-design simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M \
 bin/eda-design params list --unknown
 bin/eda-design params show C21190
 bin/eda-design params audit          # 覆盖率 <80% 或来源缺失 → 退出码 1
-bin/eda-design params bias C15850 --voltage 3.3
+bin/eda-design params bias C19702 --voltage 5     # 10µF/10V 在 5V 只剩 28.3%（2.829µF）
+python3 tools/fetch_dc_bias.py --refresh          # 重取曲线（dry-run；--apply 才写）
+python3 tools/fetch_dc_bias.py --verify           # 重取并比数据指纹，漂移即非零退出
 
 # AC 扫频 + 容差带 + Monte Carlo + 图
 bin/eda-design simulate --topo rc_lpf --fc 1k --rs 1k --rl 10k \
   --fmin 10 --fmax 1M --points 61 --mc 200 --report rc_lpf
+# 分布：auto=按参数表（缺省退回均匀并标注）；可显式覆盖
+bin/eda-design simulate ... --dist uniform|normal --temp 85
+
+# 偏压乘子（显式工作点，ADR-017）：需绑定电容料号，缺曲线即报错
+bin/eda-design simulate --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+  --r-part C21190 --c-part C19702 --bias-v 5 --mc 300 --report bias_demo
+bin/eda-design params bias C19702 --voltage 5 --temp 85   # 温度≠曲线条件 → 不可评估
 
 # 起服务（给 iframe 面板 / 外部工具）
 bin/eda-design serve --port 8765
@@ -68,13 +82,26 @@ bin/eda-design xcheck --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
 bin/eda-design xcheck --topo rc_lpf --fc 10k --rs 10 --rl 1M \
   --r-min 10 --r-max 20 --esl 2m
 
+# 画布 deck（阶段 3.5）：读 sch connectivity + 器件 Value，
+# 生成"画布上实际是什么"的 SPICE 网表，再与模型 deck 做结构同构核对
+bin/eda-design deck --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+  --r-part C21190 --c-part C14663 --page RC_LPF_S3
+bin/eda-design deck ... --probe-export            # 顺带探测平台 sch netlist --type spice
+bin/eda-design xcheck --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+  --r-part C21190 --c-part C14663 --page RC_LPF_S3 --from-canvas --no-png
+
 # 落图与对账（阶段 3）：需要 EasyEDA 开着 + easyeda daemon 就绪
 #   默认只出计划与 playbook，不写画布；--apply 才写，写完立刻回读对账
 bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
   --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
 bin/eda-design layout ... --page RC_LPF_S3 --apply --report s3_rc
+bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
+  --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
 bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 ```
+
+退出码统一为：`0` match / `2` mismatch 或 infeasible / `3` 工具不可用或运行失败。
+**工具不可用不算一致**，报告里不会出现 `match`。
 
 ## 已实现的判据（不是建议，是会报错的）
 
@@ -87,41 +114,64 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | 分压负载电流 >10% 分压电流 | `warn`：R2 被旁路 |
 | 参数表缺容差 | `known=false`，不参与容差分析（`--r-part`/`--c-part` 时报错，不猜） |
 | 绑定真实料后 fc 偏离目标 >2% | `warn`：R/C 不是自由变量，需换料或改指标 |
-| 电容缺偏压曲线 | 报告写“偏压降容未评估”，`params bias` 返回“不可评估”，不当作 1.0 |
+| 电容缺偏压曲线 | 报告写"偏压降容未评估"，`params bias` 返回"不可评估"，不当作 1.0 |
+| 有曲线但无来源/条件/日期 | 参数表**拒绝加载**（ADR-015）；曲线必须可追溯到厂商页面 |
+| 偏压超出曲线电压范围 | `params bias` 返回"不可评估"，不外推到没有数据的电压 |
+| `--bias-v` 缺料号 / 缺曲线 / 超范围 / 温度≠曲线条件 | 报错（ADR-017）；乘子是确定性的，不进 MC 随机项 |
+| 容差分布缺声明 | MC 退回均匀，报告标"仅上限估计"（ADR-018）；有声明时按参数表分布 |
 | 解析 vs SPICE 通带偏差 >5% / dB >0.5 / 相位 >2° | `mismatch`，退出码 2 |
 | 解析 vs SPICE fc / 增益 / 上升时间 / 波形 >5% | `mismatch`；网表元件值先读回核对 |
 | ngspice 缺失或运行失败 | 退出码 3，报告不出现 `match`（工具不可用 ≠ 一致） |
+| 画布 deck：元件配对 / 数值 / 结构同构 | `mismatch`，退出码 2；节点数 >8 时明说"未比较"，不假装通过 |
+| `--from-canvas` 与 `--bias-v` 同用 | 直接拒绝：工作点修正不能混进"画布事实" |
 | 画布器件集合 / LCSC / Value / 引脚号与设计不符 | `mismatch`，退出码 2，逐条列出差异 |
 | 引脚网络、网络成员与设计不符 | 同上；差异精确到 `R2.2: 画布 OUT_TYPO / 设计 OUT` |
-| 悬空引脚 ≠ 0 | `mismatch`（`pit_net` 之外的单列判据） |
+| 悬空引脚 ≠ 0 | `mismatch`（独立判据，不混进 `pin_net`） |
 | `sch check` 电气类计数非 0 | `mismatch`；marker-overlap 等版式项只提示，不判失败 |
 | 回读文档 ≠ 目标页 / 无料号 / 工具失败 | 退出码 3 或 2，**不写成通过** |
 
-## 与 EDA 的接线（v0.4 已打通落图→对账）
+## 与 EDA 的接线（v0.6：两条 deck 路径）
 
 ```
+                ┌─ 模型 deck（netlist.py）：求解值，拿 assert_deck_matches 与设计网表对死
 求解结果 ──> 设计网表(plan.json) ──> playbook.json ──> easyeda sch apply ──> sch read/check ──> 8 条判据
-     │                                                                                          │
-     └────────── assert_deck_matches：deck 里的 R/C/Rs/Rl ≡ 设计网表（同一组数）────────────────┘
+                └─ 画布 deck（sch connectivity + 器件 Value）：结构同构核对，可直接喂 ngspice
 ```
 
-- 板外边界（Rs 源阻抗、Rl 负载、Vin 激励）进 deck 不落图，报告单列；
-- 位号落图前分配（避让项目其他页），避免平台自动改名；
-- 回读校验 `context.documentUuid`，防串页；
-- 写画布只有 `easyeda` 一条路，本仓库不直接调 `eda.*`，也不自己写坐标。
+- 板外边界（Rs 源阻抗、Rl 负载、Vin 激励）进 deck 不落图，报告单列——是假设，不是漏画；
+- 位号落图前分配（避让项目其他页），避免平台自动改名（实测 `R1` → `R2`）；
+- 回读校验 `context.documentUuid`，防串页（`ok:true` 但内容是上一页）；
+- 写画布只有 `easyeda` 一条路，本仓库不直接调 `eda.*`，也不自己写坐标；
+- 平台 `sch netlist --type spice` 在本机宿主上对 spice/kicad/protel 都返回
+  `Netlist export returned no file`，因此改走画布 deck（ADR-019），不假装接上。
+
+## 已知边界
+
+| 边界 | 现状 |
+|---|---|
+| 拓扑 | 只有 `rc_lpf` 与 `divider` 两套；非线性/开关（二极管、MOS、LDO）未接 |
+| 画布 deck | 只支持两脚无源件（R/C/L），芯片需子电路模型 |
+| 偏压曲线 | 9 只电容 8 只入库；C14663（YAGEO）无结构化源，保持"未评估" |
+| 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
+| 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
+| 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
+| 版本 | `__version__ = 0.6.0`；`doctor` 一次列出依赖、数据、容差覆盖、偏压曲线、EDA 与 ngspice 可用性 |
 
 ## 路线
 
 - [x] v0.1 RC 低通 + 分压：反解、取整、有效域、容差、MC、报告
 - [x] v0.2 参数表 21 条真实料：容差/条件/来源/日期/审计；`--r-part`/`--c-part` 绑定与溯源
 - [x] v0.3 阶段 2：ngspice 通路 + 解析对拍（AC/瞬态/工作点，9 条判据，含 ESL 振铃）
-- [ ] 偏压曲线采集（当前 5 只 ≥1uF 电容缺曲线，已在审计中显式列为缺口）
-- [ ] 分压落图（`--r1-part/--r2-part` 绑定）；导线级路由（当前用网络标签连接）
-- [ ] `easyeda sch netlist --type spice` 真实导出接入（与落图共用同一份网表）
+- [x] v0.4 阶段 3：设计网表 → playbook → `sch apply` → 回读对账（8 条判据）
+- [x] v0.5 偏压曲线：8/9 只电容从厂商结构化数值入库（规格核对 + 双源比对 + 坐标校验）；
+  C14663（YAGEO）无结构化源，审计显式保留缺口
+- [x] v0.6 补五个缺口：`--bias-v` 显式工作点、`tolerance_dist` 分布、分压落图、
+  画布 deck + `--from-canvas`、C14663 核查结论入审计（仍"未评估"）
+- [ ] 阶段 4：iframe 面板（余量榜 / 曲线 / 候选替换 / 溯源），事件去抖 + 增量重算
+- [ ] 导线级路由（当前用网络标签连接）；多页落图
+- [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）
 - [ ] 非线性/开关拓扑（二极管、MOS、LDO）——扩库后复用同一套对拍
-- [ ] iframe 面板：余量榜 + 曲线 + 候选替换
-- [x] v0.4 阶段 3：设计网表 → playbook → `sch apply` → 回读对账（8 条判据，88 测试）
-- [ ] 拓扑扩展：Sallen-Key / LDO 稳定性 / LED 限流 / 分压 ADC 版
+- [ ] 测量回填（`measured` 级证据）：打样后示波器/网分实测进参数表
 
 ## 许可
 

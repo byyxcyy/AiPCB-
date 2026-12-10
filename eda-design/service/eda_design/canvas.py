@@ -68,8 +68,14 @@ def _envelope(args: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> dict:
     if not text:
         raise CanvasUnavailable(
             f"easyeda {' '.join(args)} 无输出（exit={code}）：{err.strip()[:400]}")
+    # 连接器在 degraded 时会把警告行打到 stdout，JSON 前面多一行；
+    # 从第一个 { 开始解码，并允许后面跟人读的行（daemon health 就是这样）。
+    start = text.find("{")
+    if start < 0:
+        raise CanvasUnavailable(
+            f"easyeda {' '.join(args)} 输出不是 JSON：{text[:300]}")
     try:
-        payload = json.loads(text)
+        payload, _ = json.JSONDecoder().raw_decode(text[start:])
     except json.JSONDecodeError as exc:
         raise CanvasUnavailable(
             f"easyeda {' '.join(args)} 输出不是 JSON：{text[:300]}") from exc
@@ -177,6 +183,50 @@ def check(page: str) -> dict:
         "summary": res.get("summary") or {},
         "findings": res.get("findings") or [],
     }
+
+
+def connectivity(page: str) -> dict:
+    """``sch connectivity --page``：与布局无关的连接 IR（官方读路径）。
+
+    平台自带的 ``sch netlist --type spice`` 在本机实测返回 no file（连接器把
+    ``schematic.export.netlist`` 标记为 degraded），所以 deck 生成改走这条：
+    连接来自官方 connectivity，元件值来自器件的 Value 属性。
+    """
+    # 注意：connectivity 直接返回 IR 本體，不是 {ok,result} 信封（实测）。
+    code, out, err = run_easyeda(["sch", "connectivity", "--page", page], timeout=90)
+    text = out.strip()
+    if not text:
+        raise CanvasUnavailable(
+            f"sch connectivity 无输出（exit={code}）：{err.strip()[:300]}")
+    start = text.find("{")
+    if start < 0:
+        raise CanvasUnavailable(f"sch connectivity 输出不是 JSON：{text[:300]}")
+    try:
+        result, _ = json.JSONDecoder().raw_decode(text[start:])
+    except json.JSONDecodeError as exc:
+        raise CanvasUnavailable(f"sch connectivity 输出不是 JSON：{text[:300]}") from exc
+    if code != 0:
+        raise CanvasUnavailable(
+            f"sch connectivity 失败（exit={code}）：{err.strip()[:300]}")
+    if not result.get("components"):
+        raise CanvasUnavailable(f"页面 {page} 的 connectivity 为空（读错页或还没放置器件）")
+    return result
+
+
+def spice_netlist_export() -> tuple[bool, str]:
+    """探测 ``sch netlist --type spice`` 是否真的可用。
+
+    返回 (可用, 原因)。不可用时**不是**异常——调用方据此走 connectivity 路径，
+    并把"平台导出不可用"写进报告，而不是假装已接上。
+    """
+    try:
+        payload = _envelope(["sch", "netlist", "--type", "spice"], timeout=90)
+    except CanvasUnavailable as exc:
+        return False, str(exc)
+    art = payload.get("result") or {}
+    if art.get("artifactPath"):
+        return True, str(art["artifactPath"])
+    return False, "导出返回 ok 但没有 artifactPath"
 
 
 def components_with_values(page: str) -> dict[str, dict]:

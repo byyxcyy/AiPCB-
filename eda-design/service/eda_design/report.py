@@ -26,8 +26,8 @@ def design_report(result: dict, extras: dict | None = None) -> dict:
 
 def _params_table_md(params: list[dict]) -> list[str]:
     lines = ["## 参数出处", "",
-             "| 位号 | LCSC | 型号 | 值 | 容差 | 手册 | 来源 |",
-             "|---|---|---|---|---|---|---|"]
+             "| 位号 | LCSC | 型号 | 值 | 容差 | 偏压曲线 | 手册 | 来源 |",
+             "|---|---|---|---|---|---|---|---|"]
     for p in params:
         pages = p.get("datasheet_pages") or []
         url = p.get("datasheet_url")
@@ -38,9 +38,15 @@ def _params_table_md(params: list[dict]) -> list[str]:
         else:
             page_txt = "—"
         tolerance = p.get("tolerance") or "unknown（不参与容差分析）"
+        bias = "—"
+        if p.get("has_dc_bias") and p.get("dc_bias_range"):
+            lo, hi = p["dc_bias_range"]
+            bias = f"0–{hi:g}V @{p.get('dc_bias_conditions') or '?'}"
+        elif p.get("kind") == "capacitor":
+            bias = "未采集"
         src = (p.get("source") or "—").replace("|", "\\|")
         lines.append(f"| {p.get('role') or '—'} | {p.get('lcsc')} | {p.get('mpn')} | "
-                     f"{p.get('value') or '—'} | {tolerance} | {page_txt} | {src} |")
+                     f"{p.get('value') or '—'} | {tolerance} | {bias} | {page_txt} | {src} |")
     return lines
 
 
@@ -50,10 +56,79 @@ def _tolerance_md(tolerances: dict) -> list[str]:
     lines = ["## 容差来源", ""]
     for role, item in tolerances.items():
         lines.append(f"- **{role}**: {item.get('display')} — {item.get('source')}")
+        if item.get("dist"):
+            lines.append(f"  - 分布: {item['dist']}（{item.get('dist_source') or '未注明来源'}）")
     lines.append("")
     notes = [v.get("note") for v in tolerances.values() if v.get("note")]
     for note in dict.fromkeys(notes):
         lines.append(f"- 注：{note}")
+    return lines
+
+
+def _operating_md(op: dict) -> list[str]:
+    """偏压工作点/温度：数字从哪来、乘在哪、哪些没建模，写在一节里。"""
+    if not op:
+        return []
+    lines = ["## 工作点：偏压与温度", ""]
+    bias = op.get("bias")
+    if bias:
+        lines.append(f"- 直流偏压: **{bias['voltage_v']:g} V**"
+                     f"（{bias['lcsc']} {bias['mpn']}）")
+        lines.append(f"- 保持率: {bias['factor']:.4f} → C "
+                     f"{_fmt_f(bias['c_nominal_f'])} → {_fmt_f(bias['c_effective_f'])}")
+        lines.append(f"- 曲线条件: {bias.get('curve_conditions') or '条件未知'}"
+                     f"；插值: {bias.get('interpolation') or '—'}")
+        if bias.get("source_url"):
+            sha = (bias.get("curve_sha256") or "")[:12]
+            lines.append(f"- 来源: {bias['source_url']}（曲线指纹 {sha}…）")
+        lines.append(f"- 性质: {bias.get('note', '')}")
+    if op.get("temperature_c") is not None:
+        if op.get("tempco_ppm_per_c") is None:
+            lines.append(f"- 温度: {op['temperature_c']:g} ℃；{op.get('note', '')}")
+        else:
+            lines.append(f"- 温度: {op['temperature_c']:g} ℃；温漂 "
+                         f"±{op['tempco_ppm_per_c']:g} ppm/℃ → "
+                         f"额外相对不确定度 ±{100*op.get('temperature_extra_fraction', 0):.3g}%")
+            lines.append(f"- {op.get('temperature_note', '')}")
+    lines.append("")
+    return lines
+
+
+def _fmt_f(v: float) -> str:
+    from .units import fmt
+    return fmt(v, "F")
+
+
+def _canvas_deck_md(info: dict) -> list[str]:
+    """画布 deck 与模型 deck 的结构核对（替代不可用的平台 SPICE 导出）。"""
+    lines = ["## 画布网表（替代平台 SPICE 导出）", ""]
+    page = info.get("page") or {}
+    lines.append(f"- 页面: {page.get('label') or '?'}（`{page.get('uuid', '?')}`）")
+    mp = info.get("mapping") or {}
+    if mp:
+        lines.append("- 角色→位号: " + "、".join(f"{k}→{v}" for k, v in mp.items()))
+    deck = info.get("canvas_deck") or {}
+    if deck.get("path"):
+        lines.append(f"- 画布 deck: `{deck['path']}`")
+    if deck.get("notes"):
+        for n in deck["notes"]:
+            lines.append(f"- 注: {n}")
+    rows = info.get("criteria") or []
+    if rows:
+        lines += ["", "| 判据 | 实测 | 要求 | 结果 |", "|---|---|---|---|"]
+        for r in rows:
+            mark = "✅" if r.get("pass") else "❌"
+            lines.append(f"| {r['name']} | {r['value']} | {r['limit']} | {mark} |")
+    pe = info.get("platform_export")
+    if pe:
+        lines.append("")
+        lines.append("- 平台 `sch netlist --type spice`: "
+                     + ("可用" if pe.get("available") else
+                        f"不可用（{pe.get('detail')}）"))
+    lines.append("")
+    lines.append(f"**结论: {info.get('verdict', '?')}**"
+                 + ("（画布上的电路与模型网表是同一个电路）"
+                    if info.get("verdict") == "match" else "（存在差异，见上表）"))
     return lines
 
 
@@ -64,7 +139,9 @@ def _spice_md(s: dict) -> list[str]:
     deck = s.get("deck") or {}
     lines.append(f"- 引擎: {eng.get('version', '?')}（`{eng.get('path', '?')}`，"
                  f"{eng.get('source', '?')}）")
-    lines.append(f"- 网表: `{deck.get('path', '?')}`")
+    origin = deck.get("origin") or "model"
+    lines.append(f"- 网表: `{deck.get('path', '?')}`"
+                 + ("（来源：画布 connectivity）" if origin == "canvas" else "（来源：本地模型）"))
     asserts = deck.get("assertions") or []
     lines.append("- 网表读回核对: " +
                  ("元件值与模型一致" if not asserts else "；".join(asserts)))
@@ -210,9 +287,19 @@ def to_markdown(report: dict) -> str:
     if not warns and not errs:
         lines.append("- ✅ 所有已实现判据通过")
     lines.append("")
+    op = (report.get("extras") or {}).get("operating_point") or r.get("operating_point")
+    if op:
+        lines.extend(_operating_md(op))
+        lines.append("")
     spice = (report.get("extras") or {}).get("spice")
     if spice:
         lines.extend(_spice_md(spice))
+        if spice.get("canvas_deck"):
+            lines.extend(_canvas_deck_md(spice["canvas_deck"]))
+        lines.append("")
+    cdeck = (report.get("extras") or {}).get("canvas_deck")
+    if cdeck:
+        lines.extend(_canvas_deck_md(cdeck))
         lines.append("")
     layout = (report.get("extras") or {}).get("layout")
     if layout:
@@ -251,12 +338,30 @@ def to_markdown(report: dict) -> str:
     lines.append("## 未覆盖项（本版不建模）")
     lines.append("")
     uncovered = ["温度漂移", "直流偏压降容", "寄生参数(ESL/ESR)", "EMC/干扰", "机械与散热"]
-    missing_curve = [p for p in params
-                     if p.get("kind") == "capacitor"
-                     and not p.get("has_dc_bias")]
-    if missing_curve:
+    op = (report.get("extras") or {}).get("operating_point") or r.get("operating_point") or {}
+    bias = op.get("bias")
+    caps = [p for p in params if p.get("kind") == "capacitor"]
+    missing_curve = [p for p in caps if not p.get("has_dc_bias")]
+    have_curve = [p for p in caps if p.get("has_dc_bias")]
+    if bias:
+        uncovered[1] = (f"直流偏压降容（已按 {bias['voltage_v']:g}V 工作点乘入 C："
+                        f"{_fmt_f(bias['c_nominal_f'])}→{_fmt_f(bias['c_effective_f'])}；"
+                        "曲线是厂商典型值、不含批次分布；TCC×偏压耦合未建模）")
+    elif missing_curve:
         uncovered[1] = ("直流偏压降容（本设计所用电容缺曲线：" +
-                        "、".join(p["lcsc"] for p in missing_curve) + "，未评估）")
+                        "、".join(p["lcsc"] for p in missing_curve) +
+                        "，未评估；其余已入库）")
+    elif have_curve:
+        uncovered[1] = ("直流偏压降容" +
+                        f"（曲线已入库：{'、'.join(p['lcsc'] for p in have_curve)}，"
+                        "用 `params bias` 可查任意电压下的 C/C0；"
+                        "但本次未给 --bias-v，故求解仍用标称 C）")
+    if op.get("tempco_ppm_per_c") is not None:
+        uncovered[0] = (f"温度漂移（电阻温漂已按 ±{op['tempco_ppm_per_c']:g} ppm/℃ "
+                        "作为额外不确定度进 MC；电容 TCC 无数据，未建模）")
+    elif op.get("temperature_c") is not None:
+        uncovered[0] = (f"温度漂移（已给 --temp {op['temperature_c']:g}℃，"
+                        "但本拓扑/本版没有可用的温度模型）")
     for item in uncovered:
         lines.append(f"- {item}")
     return "\n".join(lines) + "\n"

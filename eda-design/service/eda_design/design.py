@@ -270,3 +270,52 @@ def rc_lpf_design(result: dict, *,
         Net("GND", "ground", (f"{c_ref}.2",)),
     ]
     return Design("rc_lpf", parts, externals, nets, list(notes or []))
+
+
+def divider_design(result: dict, *,
+                   refs: dict[str, str] | None = None,
+                   part_meta: dict[str, dict] | None = None,
+                   notes: list[str] | None = None) -> Design:
+    """电阻分压 → 设计网表。
+
+    模型（与 ``topologies/divider.py`` 逐项对应）::
+
+        VIN --[R1]-- VOUT --[R2]-- GND
+                       |
+                     (Rl) 板外负载
+
+    板上只有 R1/R2 两颗；Vin（激励）与 Rl（负载）是板外边界，进 deck 不落图。
+    网络名沿用求解器端口名（VIN/VOUT/GND），回读对账按同名网络逐引脚比。
+    """
+    refs = refs or {}
+    part_meta = part_meta or {}
+    R1, R2 = float(result["R1"]), float(result["R2"])
+    vin = float(result["vin"])
+    rl = result.get("rl_ohm")
+    rl = float("inf") if rl is None else float(rl)
+
+    r1_ref = refs.get("R1", "R1")
+    r2_ref = refs.get("R2", "R2")
+
+    def _part(ref: str, role: str, value: float, display: str, meta: dict) -> Part:
+        return Part(ref=ref, role=role, kind="resistor", value=value,
+                    display=display, pins=_pin_names(2),
+                    lcsc=meta.get("lcsc"), mpn=meta.get("mpn"),
+                    lib_uuid=meta.get("libraryUuid"),
+                    device_uuid=meta.get("uuid"))
+
+    m1, m2 = part_meta.get("R1") or {}, part_meta.get("R2") or {}
+    parts = [
+        _part(r1_ref, "R1", R1, m1.get("value") or result.get("R1_human", ""), m1),
+        _part(r2_ref, "R2", R2, m2.get("value") or result.get("R2_human", ""), m2),
+    ]
+    externals = [External("Vin", vin, "V", "激励源：板外，进 deck 不落图")]
+    if rl != float("inf"):
+        externals.append(External("Rl", rl, "Ω", "负载阻抗：板外，进 deck 不落图"))
+
+    nets = [
+        Net("VIN", "power", (f"{r1_ref}.1",)),
+        Net("VOUT", "port_out", (f"{r1_ref}.2", f"{r2_ref}.1")),
+        Net("GND", "ground", (f"{r2_ref}.2",)),
+    ]
+    return Design("divider", parts, externals, nets, list(notes or []))

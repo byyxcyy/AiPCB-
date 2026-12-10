@@ -21,7 +21,8 @@
 | `easyeda sch connect` / `disconnect` | 引脚 → 桩线 + netflag/netport；带 `geometryGuard` |
 | `easyeda lib by-lcsc` | LCSC → (libraryUuid, deviceUuid, 库里的值写法) |
 | `easyeda sch export-image` | 按图元渲染 PNG/SVG/PDF（不依赖视口，可截图存档） |
-| `easyeda sch netlist --type spice` | ⚠️ 实测当前宿主返回 `Netlist export returned no file`；默认 `.enet` 导出可用 |
+| `easyeda sch netlist --type spice` | ⚠️ 实测当前宿主（EasyEDA 4.1.128 / connector 1.25.2）对 spice/kicad/protel 都返回 `Netlist export returned no file`；默认 `.enet` 可用 |
+| `easyeda sch connectivity --page` | 官方连接 IR（器件/引脚/网络，页级）；v0.6 起用它生成 SPICE deck |
 | `easyeda sch geometry` | 器件/引脚/导线几何 |
 | `easyeda sch check` / `bridge-check` / `drc` / `gate` | 四道门禁 |
 | `easyeda sch apply <playbook>` | 从数据生成图元（带断言、可回滚）；`flags` 是 map，步里没有 `note` 字段（实测会被拒） |
@@ -59,10 +60,13 @@
 2. **写后必须回读**，`ok:true` 不等于落地 —— `layout --apply` 落完立即对账，不等下次；
 3. **几何/电气门禁不过不改下一步** —— 电气类计数进判据；版式类单列，不冒充通过。
 
-> 阶段 2 的 deck 仍由求解结果本地生成（`netlist.py`），
-> 但已用 `assert_deck_matches` 与设计网表**逐项对死**（同一组数值）。
-> `easyeda sch netlist --type spice` 的导出在本机实测不可用（返回 no file），
-> 因此"生成路径合一"仍未完成——这是已知缺口，不是已完成项。
+> v0.6 起有两条 deck 路径：
+> ① 模型 deck（`netlist.py`，求解值与设计网表用 `assert_deck_matches` 逐项对死）；
+> ② 画布 deck（`sch connectivity` + 器件 Value → `netlist.from_connectivity`），
+> 再用节点/元件改名后的**结构同构**判据与模型 deck 比对。
+> 两条路径都能喂 ngspice；`xcheck --from-canvas` 直接仿真画布 deck。
+> 平台自带的 `sch netlist --type spice` 仍不可用（三种格式都 no file），
+> 所以"导出路径"没有接上，但"仿真的是画布那张图"这一目标已经用 ② 达到。
 
 ## 5. 面板通道
 
@@ -93,7 +97,7 @@
 
 | 环节 | 谁做 | 产物 |
 |---|---|---|
-| 设计网表 | `eda-design layout` | `out/layout/<名>/plan.json`（器件/网络/板外边界/位号避让） |
+| 设计网表 | `eda-design layout`（rc_lpf / divider） | `out/layout/<名>/plan.json`（器件/网络/板外边界/位号避让） |
 | playbook | 同上（纯函数） | `playbook.json`（guard → place → connect → save → verify） |
 | 执行 | `easyeda sch apply` | checkpoint + 每步 geometryGuard |
 | 对账 | `eda-design reconcile --plan` | 8 条判据 + 差异列表 + 报告节 |
@@ -102,6 +106,10 @@
 # 只出计划，不写画布（默认）
 bin/eda-design layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
     --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
+
+# 分压：两颗电阻都要绑定真实料，值原样使用
+bin/eda-design layout --topo divider --vin 5 --vout 3.4 --rl 1M \
+    --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
 
 # 写画布 + 立刻回读对账（写后必须回读）
 bin/eda-design layout ... --page RC_LPF_S3 --apply --report s3_rc
@@ -125,6 +133,10 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json
 电气等价性由官方制造网表背书（`pin_net` 直接读它）。逐条导线的视觉路由属阶段 4，
 不自研排布——版式优化用 `layout-lint` / `destagger` / `autoconnect`。
 
-> 还没做的：`easyeda sch netlist --type spice` 的真实导出（当前 deck 仍由
-> `netlist.py` 从同一组求解值生成，并由 `assert_deck_matches` 与设计网表对死）。
-> 接上之后，"仿的网表"与"落的网表"连生成路径都合一。
+> v0.6 的"画布 deck"补上了另一条路：读 `sch connectivity` 与器件 Value，
+> 生成"画布上实际是什么"的 SPICE 网表，再与模型 deck 做结构同构核对。
+> 平台导出仍然不可用，但"仿的"与"落的"已经不是两份互不相干的数据：
+> 模型 deck 管"该是什么"，画布 deck 管"实际是什么"，同构即一致。
+>
+> 已知边界：加 `--bias-v` 时画布 deck 不参与——画布存的是标称值，
+> 偏压是工作点修正；两者混用会把"修正"藏进"事实"里，所以直接拒绝。

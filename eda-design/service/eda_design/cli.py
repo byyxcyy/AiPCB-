@@ -13,7 +13,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, canvas, design, netlist, playbook, reconcile, report, simulate, spice, xcheck
+from . import (__version__, canvas, design, netlist, playbook, reconcile,
+               report, simulate, spice, units, xcheck)
 from .params import DATA_ROOT, ParamError, ParamTable, parse_tolerance
 from .topologies import REGISTRY, get as get_topology
 from .units import UnitError, parse
@@ -60,6 +61,7 @@ def _bind_part(table: ParamTable, lcsc: str, kind: str, role: str) -> tuple[floa
 def _resolve_tol(explicit: str | None, rec, default: float, label: str
                  ) -> tuple[float, dict]:
     """容差优先用显式值，其次参数表，最后才是默认值——并在报告里写明来源。"""
+    out: dict
     if explicit is not None:
         val = _tol(explicit)
         if rec is not None and rec.tolerance_frac is not None:
@@ -67,21 +69,43 @@ def _resolve_tol(explicit: str | None, rec, default: float, label: str
             source = (f"CLI 显式 {val*100:.4g}%（覆盖参数表 {rec.lcsc} {rec.tolerance}）"
                       if conflict else
                       f"CLI 显式 {val*100:.4g}%（与参数表 {rec.lcsc} 一致）")
-            return val, {"display": _fmt_pct(val), "source": source,
-                         "note": f"{label} 容差被 CLI 覆盖，参数表值未生效" if conflict else None}
-        return val, {"display": _fmt_pct(val),
-                     "source": f"CLI 显式 {val*100:.4g}%（未绑定器件）", "note": None}
-    if rec is not None:
-        frac = rec.tolerance_frac
-        if frac is None:
+            out = {"display": _fmt_pct(val), "source": source,
+                   "note": f"{label} 容差被 CLI 覆盖，参数表值未生效" if conflict else None}
+        else:
+            out = {"display": _fmt_pct(val),
+                   "source": f"CLI 显式 {val*100:.4g}%（未绑定器件）", "note": None}
+    elif rec is not None:
+        val = rec.tolerance_frac
+        if val is None:
             raise ParamError(
                 f"{rec.lcsc}（{rec.mpn}）容差未知，不参与容差分析；"
                 f"若确知请显式传 --tol-{label.lower()} 并说明来源")
-        return frac, {"display": _fmt_pct(frac),
-                      "source": f"参数表 {rec.lcsc}（{rec.tolerance}）", "note": None}
-    return default, {"display": _fmt_pct(default),
-                     "source": "默认值（未绑定器件，非参数表）",
-                     "note": f"{label} 容差未追溯到具体料"}
+        out = {"display": _fmt_pct(val),
+               "source": f"参数表 {rec.lcsc}（{rec.tolerance}）", "note": None}
+    else:
+        val = default
+        out = {"display": _fmt_pct(val),
+               "source": "默认值（未绑定器件，非参数表）",
+               "note": f"{label} 容差未追溯到具体料"}
+    # 分布跟着器件走：容差是"限值"，分布是另一个假设（ADR-018）
+    if rec is not None:
+        dist = rec.distribution
+        if dist:
+            out["dist"] = ("normal（规格限 = "
+                           f"{dist.get('sigmas_at_limit', 3):g}σ，截断）"
+                           if dist["kind"] == "normal" else "uniform")
+            out["dist_source"] = dist["source"]
+    return val, out
+
+
+def _resolve_dist(choice: str | None, rec) -> dict | None:
+    """MC 分布：CLI 覆盖优先；否则用参数表声明；都没有 = uniform（默认口径）。"""
+    if choice == "uniform":
+        return {"kind": "uniform", "source": "CLI 显式指定 uniform"}
+    if choice == "normal":
+        return {"kind": "normal", "sigmas_at_limit": 3.0, "truncate": True,
+                "source": "CLI 显式指定：规格限按 3σ、截断"}
+    return rec.distribution if rec is not None else None
 
 
 def _fmt_pct(v: float) -> str:
@@ -117,6 +141,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                        f"来源+日期 {st['with_source']}/{st['count']}，"
                        f"手册页码 {st['with_datasheet_pages']}/{st['count']}",
                        trace_status))
+        bias_status = "ok" if st["with_dc_bias"] >= st["capacitors"] else "warn"
+        checks.append(("params 偏压曲线",
+                       f"{st['with_dc_bias']}/{st['capacitors']} 只电容有曲线",
+                       bias_status))
+        dist_status = "ok" if st["with_distribution"] >= st["tolerance_applicable"] else "warn"
+        checks.append(("params 容差分布",
+                       f"{st['with_distribution']}/{st['count']} 条声明分布"
+                       "（其余 MC 用均匀）", dist_status))
     except ParamError as exc:
         checks.append(("params", str(exc).splitlines()[0], "fail"))
 
@@ -155,23 +187,153 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if all(c[2] != "fail" for c in checks) else 1
 
 
+def _tempco_ppm(rec) -> float | None:
+    """从参数表取温漂（ppm/℃）；specs 优先，其次解析 conditions.tempco。"""
+    val = (rec.specs or {}).get("tempco_ppm")
+    if val is not None:
+        return abs(float(val))
+    import re
+    text = str((rec.conditions or {}).get("tempco") or "")
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*ppm", text, re.I)
+    return abs(float(m.group(1))) if m else None
+
+
+def _resolve_bias(args: argparse.Namespace, parts: list[dict]) -> dict | None:
+    """偏压工作点 → 确定性乘子；只做可行性判定，不改数值。
+
+    ``--bias-v`` 必须和 ``--c-part`` 一起用：没有料号就查不到曲线，
+    缺曲线/超范围/温度不符时直接报错，不退化成 1.0（ADR-002/ADR-017）。
+    """
+    bias_v = getattr(args, "bias_v", None)
+    if bias_v is None:
+        return None
+    if args.topo != "rc_lpf":
+        raise ParamError("--bias-v 只对含电容的拓扑（rc_lpf）有意义")
+    c_part = next((p for p in parts if p["role"] == "C"), None)
+    if c_part is None:
+        raise ParamError("--bias-v 需要 --c-part：没有料号就查不到偏压曲线")
+    table = ParamTable()
+    rec = table.require(c_part["lcsc"])
+    ass = rec.dc_bias_assessment(float(bias_v), getattr(args, "temp", None))
+    if ass["factor"] is None:
+        raise ParamError(
+            f"{rec.lcsc} 在偏压 {float(bias_v):g}V 下不可评估：{ass['status']}。"
+            "不给工作点就按未评估处理；不允许默认 1.0")
+    return {"voltage_v": float(bias_v), "factor": float(ass["factor"]),
+            "rec": rec, "assessment": ass, "c_nominal": None, "fc_nominal": None}
+
+
+def _apply_operating_point(args: argparse.Namespace, result: dict,
+                           parts: list[dict], bias: dict | None = None) -> dict:
+    """把偏压/温度的来源、条件与未建模项写进结果（数值已由求解器用 C_eff 算过）。
+
+    - 偏压乘子由调用方在求解前乘到 ``c_fixed`` 上，这样 R 是**按有效容值**选的；
+      这里只负责记录：标称 C、有效 C、曲线来源、工作点与警告。
+    - ``--temp`` 只把电阻温漂当额外不确定度（±ppm 没有方向，不改名义值）；
+      电容 TCC 没有数据，明确不建模。
+    """
+    topo = args.topo
+    temp = getattr(args, "temp", None)
+    if topo != "rc_lpf":
+        if bias is not None:
+            raise ParamError("--bias-v 只对含电容的拓扑（rc_lpf）有意义")
+        if temp is not None:
+            result["operating_point"] = {
+                "temperature_c": temp,
+                "note": "分压比由电阻比值决定；同种电阻同向漂移，一阶上温度不进结果",
+            }
+        return result
+    if bias is None and temp is None:
+        return result
+
+    table = ParamTable()
+    r_part = next((p for p in parts if p["role"] == "R"), None)
+    op: dict = {}
+    if temp is not None:
+        if r_part is None:
+            raise ParamError("--temp 需要 --r-part：没有绑定电阻就取不到 tempco")
+        rec_r = table.require(r_part["lcsc"])
+        ppm = _tempco_ppm(rec_r)
+        if ppm is None:
+            raise ParamError(f"{rec_r.lcsc} 缺 tempco，不能做温度修正（unknown ≠ 0）")
+        extra = ppm * 1e-6 * abs(temp - 25.0)
+        result["temperature_c"] = temp
+        result["tempco_ppm_per_c"] = ppm
+        result["tempco_extra_frac"] = extra
+        op.update({"temperature_c": temp, "tempco_ppm_per_c": ppm,
+                   "temperature_extra_fraction": extra,
+                   "temperature_note": ("温度只作为电阻的额外不确定度"
+                                        "（±ppm 无方向），不改名义值；"
+                                        "电容 TCC 无数据，未建模")})
+        if bias is None and any(p["role"] == "C" for p in parts):
+            result.setdefault("warnings", []).append(
+                "已给 --temp，但电容温度特性（TCC）未建模：C 仍用标称值")
+
+    if bias is not None:
+        C_nom = bias.get("c_nominal")
+        if C_nom is None:
+            raise ParamError("内部错误：偏压乘子没有作用到容值上")
+        rec_c = bias["rec"]
+        ass = bias["assessment"]
+        C_eff = float(result["C"])
+        fc_nom = bias.get("fc_nominal")
+        result["C_nominal"] = float(C_nom)
+        result["C_nominal_human"] = units.fmt(float(C_nom), "F")
+        result["C_eff_human"] = units.fmt(C_eff, "F")
+        result["C_human"] = result["C_nominal_human"]   # 对外显示标称（BOM/画布）
+        result.setdefault("warnings", []).append(
+            f"偏压 {bias['voltage_v']:g}V：C {result['C_nominal_human']} → "
+            f"{result['C_eff_human']}（保持率 {bias['factor']:.3f}）"
+            + (f"，fc {fc_nom:.4g} → {result['fc_actual_hz']:.4g} Hz"
+               if fc_nom else ""))
+        op["bias"] = {
+            "voltage_v": bias["voltage_v"],
+            "factor": bias["factor"],
+            "c_nominal_f": float(C_nom),
+            "c_effective_f": C_eff,
+            "lcsc": rec_c.lcsc,
+            "mpn": rec_c.mpn,
+            "curve_conditions": ass["curve_conditions"],
+            "curve_temperature_c": ass["curve_temperature_c"],
+            "temperature_c": None if temp is None else float(temp),
+            "source_url": ass["source_url"],
+            "curve_sha256": ass["curve_sha256"],
+            "interpolation": ass["interpolation"],
+            "status": ass["status"],
+            "note": ("确定性乘子（查表工作点）；曲线是厂商典型值，"
+                     "不含批次分布；本版未建 TCC×偏压耦合"),
+        }
+    result["operating_point"] = op
+    return result
+
+
 def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
     mod = get_topology(args.topo)
     parts: list[dict] = []
     r_fixed = c_fixed = None
+    r1_fixed = r2_fixed = None
     r_part = getattr(args, "r_part", None)
     c_part = getattr(args, "c_part", None)
-    if (r_part or c_part) and args.topo != "rc_lpf":
-        raise ParamError("--r-part/--c-part 目前只支持 rc_lpf（分压的绑定在下一阶段）")
-    table = ParamTable() if (r_part or c_part) else None
-    if r_part:
-        r_fixed, prov = _bind_part(table, r_part, "resistor", "R")
-        parts.append(prov)
-    if c_part:
-        c_fixed, prov = _bind_part(table, c_part, "capacitor", "C")
-        parts.append(prov)
+    r1_part = getattr(args, "r1_part", None)
+    r2_part = getattr(args, "r2_part", None)
+    # 偏压乘子必须在求解**前**乘到容值上：否则 R 是按标称 C 选的，
+    # 偏压一乘 fc 就跑掉（例如 10µF 在 5V 只剩 2.83µF，R 会小 3.5 倍）。
+    bias = None
 
     if args.topo == "rc_lpf":
+        if r1_part or r2_part:
+            raise ParamError("--r1-part/--r2-part 用于 divider；rc_lpf 请用 --r-part/--c-part")
+        table = ParamTable() if (r_part or c_part) else None
+        if r_part:
+            r_fixed, prov = _bind_part(table, r_part, "resistor", "R")
+            parts.append(prov)
+        if c_part:
+            c_fixed, prov = _bind_part(table, c_part, "capacitor", "C")
+            parts.append(prov)
+        bias = _resolve_bias(args, parts)
+        if c_fixed is not None and bias is not None:
+            bias["c_nominal"] = float(c_fixed)
+            c_fixed = c_fixed * bias["factor"]
         res = mod.solve(
             fc=parse(args.fc), rs=parse(args.rs), rl=_rl(args.rl),
             c_range=(parse(args.c_min), parse(args.c_max)),
@@ -179,16 +341,34 @@ def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
             c_series=args.c_series, r_series=args.r_series,
             r_fixed=r_fixed, c_fixed=c_fixed,
         )
-        return res.to_dict(), parts
-    if args.topo == "divider":
+        result = res.to_dict()
+    elif args.topo == "divider":
+        if r_part or c_part:
+            raise ParamError("分压请用 --r1-part/--r2-part；--r-part/--c-part 属于 rc_lpf")
+        table = ParamTable() if (r1_part or r2_part) else None
+        if r1_part:
+            r1_fixed, prov = _bind_part(table, r1_part, "resistor", "R1")
+            parts.append(prov)
+        if r2_part:
+            r2_fixed, prov = _bind_part(table, r2_part, "resistor", "R2")
+            parts.append(prov)
+        bias = _resolve_bias(args, parts)
         res = mod.solve(
             vin=parse(args.vin), vout=parse(args.vout),
             r_total=parse(args.r_total) if args.r_total else None,
             i_ma=parse(args.i_ma) if args.i_ma else None,
             rl=_rl(args.rl), r_series=args.r_series,
+            r1_fixed=r1_fixed, r2_fixed=r2_fixed,
         )
-        return res.to_dict(), parts
-    raise KeyError(args.topo)
+        result = res.to_dict()
+    else:
+        raise KeyError(args.topo)
+
+    if bias is not None and bias.get("c_nominal") is not None:
+        rl_val = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        bias["fc_nominal"] = mod.fc_of(result["R"], bias["c_nominal"],
+                                       float(result["rs_ohm"]), rl_val)
+    return _apply_operating_point(args, result, parts, bias), parts
 
 
 def cmd_solve(args: argparse.Namespace) -> int:
@@ -208,7 +388,11 @@ def cmd_solve(args: argparse.Namespace) -> int:
         print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}（{p['value']}，"
               f"{p['tolerance'] or '容差未知'}）")
     if args.topo == "rc_lpf":
-        print(f"  R = {result['R_human']}   C = {result['C_human']}")
+        if result.get("C_nominal") is not None:
+            print(f"  R = {result['R_human']}   C = {result['C_nominal_human']}（标称）"
+                  f" → {result['C_eff_human']}（偏压后）")
+        else:
+            print(f"  R = {result['R_human']}   C = {result['C_human']}")
         print(f"  fc: 目标 {result['fc_target_hz']:.6g} Hz → 实际 {result['fc_actual_hz']:.6g} Hz"
               f" ({result['fc_error_pct']:+.2f}%)")
         print(f"  直流增益: {result['dc_gain']:.4f} ({result['dc_gain_db']:+.2f} dB)")
@@ -247,17 +431,32 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     rl = float("inf") if result["rl_ohm"] is None else result["rl_ohm"]
     r_rec = next((p for p in parts if p["role"] == "R"), None)
     c_rec = next((p for p in parts if p["role"] == "C"), None)
-    # provenance 是 dict；这里需要原始记录才能拿容差，重新取一次（表很小）
+    # provenance 是 dict；这里需要原始记录才能拿容差/分布，重新取一次（表很小）
     table = ParamTable()
-    tol_r, tol_r_src = _resolve_tol(args.tol_r, table.get(r_rec["lcsc"]) if r_rec else None,
-                                    0.01, "R")
-    tol_c, tol_c_src = _resolve_tol(args.tol_c, table.get(c_rec["lcsc"]) if c_rec else None,
-                                    0.10, "C")
+    rec_r = table.get(r_rec["lcsc"]) if r_rec else None
+    rec_c = table.get(c_rec["lcsc"]) if c_rec else None
+    tol_r, tol_r_src = _resolve_tol(args.tol_r, rec_r, 0.01, "R")
+    tol_c, tol_c_src = _resolve_tol(args.tol_c, rec_c, 0.10, "C")
+    dist_r = _resolve_dist(getattr(args, "dist", None), rec_r)
+    dist_c = _resolve_dist(getattr(args, "dist", None), rec_c)
+    if dist_r is not None:
+        tol_r_src = dict(tol_r_src, **{"dist": tol_r_src.get("dist") or dist_r["kind"],
+                                       "dist_source": dist_r.get("source")})
+    if dist_c is not None:
+        tol_c_src = dict(tol_c_src, **{"dist": tol_c_src.get("dist") or dist_c["kind"],
+                                       "dist_source": dist_c.get("source")})
+    # 偏压乘子作用在 C0 上；MC 的中心是 C0×factor，而不是已经乘过的 C
+    C_base = float(result.get("C_nominal", result["C"]))
+    bias = (result.get("operating_point") or {}).get("bias") or {}
+    shift_c = float(bias.get("factor", 1.0))
+    extra_r = float(result.get("tempco_extra_frac") or 0.0)
     sweep = simulate.ac_sweep(result["R"], result["C"], result["rs_ohm"], rl,
                               fmin=parse(args.fmin), fmax=parse(args.fmax),
                               points=args.points, tol_r=tol_r, tol_c=tol_c)
-    mc = simulate.monte_carlo(result["R"], result["C"], result["rs_ohm"], rl,
-                              tol_r=tol_r, tol_c=tol_c, n=args.mc)
+    mc = simulate.monte_carlo(result["R"], C_base, result["rs_ohm"], rl,
+                              tol_r=tol_r, tol_c=tol_c, n=args.mc,
+                              dist_r=dist_r, dist_c=dist_c,
+                              shift_c=shift_c, extra_r=extra_r)
 
     outdir = Path(args.out or "out")
     outdir.mkdir(parents=True, exist_ok=True)
@@ -284,12 +483,14 @@ def cmd_simulate(args: argparse.Namespace) -> int:
         "monte_carlo": mc,
         "params": parts,
         "tolerances": {"R": tol_r_src, "C": tol_c_src},
+        "operating_point": result.get("operating_point"),
         "artifacts": {"csv": str(csv_path), "png": png},
     }
     if args.report:
         extras = {"sweep_points": len(sweep.f), "monte_carlo": mc,
                   "topology_meta": _topology_meta(args.topo),
                   "params": parts,
+                  "operating_point": result.get("operating_point"),
                   "tolerances": {"R": tol_r_src, "C": tol_c_src}}
         r = report.design_report(result, extras)
         jp, mp = report.write(r, str(outdir), args.report)
@@ -304,9 +505,14 @@ def cmd_simulate(args: argparse.Namespace) -> int:
         print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}（{p["value"]}，{p["tolerance"] or "容差未知"}）")
     print(f"  容差 R {tol_r_src['display']} ← {tol_r_src['source']}")
     print(f"  容差 C {tol_c_src['display']} ← {tol_c_src['source']}")
-    print(f"fc = {sweep.fc_nominal:.6g} Hz（名义）")
+    if bias:
+        print(f"  偏压 {bias['voltage_v']:g}V: C {result.get('C_nominal_human', '?')} → "
+              f"{result.get('C_eff_human', '?')}（保持率 {bias['factor']:.3f}，"
+              f"{bias['curve_conditions'] or '条件未知'}）")
+    print(f"fc = {sweep.fc_nominal:.6g} Hz（{'按有效 C' if bias else '名义'}）")
     print(f"Monte Carlo n={mc['n']}: fc p5={mc['fc_p05_hz']:.4g}  p50={mc['fc_p50_hz']:.4g}"
           f"  p95={mc['fc_p95_hz']:.4g} Hz（离散度 {mc['spread_pct']:.1f}%）")
+    print(f"  分布: {mc['note']}")
     print(f"CSV: {csv_path}")
     if png:
         print(f"PNG: {png}")
@@ -353,6 +559,11 @@ def _print_xcheck(payload: dict) -> None:
     e = payload["engine"]
     print(f"引擎: {e['version']}  {e['path']}（{e['source']}）")
     print(f"网表: {payload['deck']['path']}")
+    if payload.get("deck", {}).get("origin") == "canvas":
+        cd = payload.get("canvas_deck") or {}
+        page = cd.get("page") or {}
+        print(f"  来源: 画布 connectivity（页面 {page.get('label', '?')}）"
+              f"，与模型 deck 结构同构 ✓")
     print(f"  元件值读回核对: {'一致' if not payload['deck']['assertions'] else payload['deck']['assertions']}")
     if payload.get("ac"):
         ac = payload["ac"]
@@ -414,8 +625,36 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     rl = math.inf if result.get("rl_ohm") is None else result["rl_ohm"]
     # 阈值单位是“百分比”：--tol-pct 5 表示 5%
     tol = args.tol_pct
+    canvas_info = None
     try:
-        if args.topo == "rc_lpf":
+        if getattr(args, "from_canvas", False):
+            if not args.page:
+                print("✗ --from-canvas 需要 --page（要读哪一页的画布）", file=sys.stderr)
+                return 2
+            if parse(args.esl) > 0:
+                print("✗ --from-canvas 的网表来自画布，里面没有 ESL；"
+                      "振铃演示请用模型网表", file=sys.stderr)
+                return 2
+            canvas_info = _build_canvas_deck(args, result, parts)
+            if canvas_info["verdict"] != "match":
+                print("✗ 画布 deck 与模型 deck 不等价，拒绝用它做对拍：")
+                for row in canvas_info["criteria"]:
+                    if not row["pass"]:
+                        print(f"  ✗ {row['name']}: {row['value']} "
+                              + (row.get("note") or ""))
+                return 2
+            deck = canvas_info.pop("_deck")
+            payload = xcheck.run_canvas(
+                deck, topology=args.topo,
+                R=result.get("R"), C=result.get("C"),
+                rs=result.get("rs_ohm"), rl=rl,
+                vin=result.get("vin"), vout_analytic=result.get("vout_actual"),
+                r1=result.get("R1"), r2=result.get("R2"),
+                do_tran=not args.no_tran, esl=0.0,
+                tol_pct=tol, workdir=workdir)
+            _strip_deck_texts(canvas_info)
+            payload["canvas_deck"] = canvas_info
+        elif args.topo == "rc_lpf":
             payload = xcheck.run_rc_lpf(
                 result["R"], result["C"], result["rs_ohm"], rl,
                 fmin=parse(args.fmin), fmax=parse(args.fmax), ppd=args.ppd,
@@ -431,6 +670,9 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     except spice.SpiceError as exc:
         print(f"✗ SPICE 对拍失败: {exc}", file=sys.stderr)
         return 3
+    except netlist.ConnectivityError as exc:
+        print(f"✗ 画布网表不可用: {exc}", file=sys.stderr)
+        return 2
 
     art = _xcheck_csv(payload, workdir)
     if payload.get("ac") and not args.no_png:
@@ -468,23 +710,29 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 # 阶段 3：落图与对账
 # ---------------------------------------------------------------------------
 
-_REF_PREFIX = {"R": "R", "C": "C"}
+_REF_PREFIX = {"R": "R", "C": "C", "R1": "R", "R2": "R"}
 
 
 def _alloc_refs(roles: list[str], used: set[str]) -> tuple[dict[str, str], list[str]]:
-    """按项目内已用位号分配新位号（避免平台自动改名，保证设计=画布）。"""
+    """按项目内已用位号分配新位号（避免平台自动改名，保证设计=画布）。
+
+    同一个前缀（如分压的 R1/R2）连续找空位；不跨前缀抢号。
+    """
     refs: dict[str, str] = {}
     notes: list[str] = []
+    next_i: dict[str, int] = {}
     for role in roles:
-        prefix = _REF_PREFIX[role]
-        i = 1
+        prefix = _REF_PREFIX.get(role, role[:1])
+        i = next_i.get(prefix, 1)
+        start = i
         while f"{prefix}{i}" in used:
             i += 1
         ref = f"{prefix}{i}"
         used.add(ref)
+        next_i[prefix] = i + 1
         refs[role] = ref
-        if ref != f"{prefix}1":
-            notes.append(f"位号避让：{role} 用 {ref}（{prefix}1 已被项目其他页占用）")
+        if i != start:
+            notes.append(f"位号避让：{role} 用 {ref}（{prefix}{start} 起的前 {i-start} 个位号已被占用）")
     return refs, notes
 
 
@@ -508,18 +756,26 @@ def _part_meta(parts: list[dict]) -> dict[str, dict]:
 
 
 def _build_design(topo: str, result: dict, parts: list[dict]) -> design.Design:
-    if topo != "rc_lpf":
-        raise design.DesignError(
-            "落图目前只支持 rc_lpf：分压的料号绑定（--r1-part/--r2-part）还没做，"
-            "现在给它落图只能靠猜料号，不如不做")
     bound = {p["role"] for p in parts}
-    if not {"R", "C"} <= bound:
-        raise design.DesignError(
-            "落图要求同时绑定 R 与 C：--r-part <LCSC> --c-part <LCSC>。"
-            "没有料号 = 画布上没有可放置的符号，不能用相似器件顶替")
-    refs, notes = _alloc_refs(["R", "C"], canvas.used_designators())
-    return design.rc_lpf_design(result, refs=refs, part_meta=_part_meta(parts),
-                                notes=notes)
+    used = canvas.used_designators()
+    if topo == "rc_lpf":
+        if not {"R", "C"} <= bound:
+            raise design.DesignError(
+                "落图要求同时绑定 R 与 C：--r-part <LCSC> --c-part <LCSC>。"
+                "没有料号 = 画布上没有可放置的符号，不能用相似器件顶替")
+        refs, notes = _alloc_refs(["R", "C"], used)
+        return design.rc_lpf_design(result, refs=refs, part_meta=_part_meta(parts),
+                                    notes=notes)
+    if topo == "divider":
+        if not {"R1", "R2"} <= bound:
+            raise design.DesignError(
+                "分压落图要求同时绑定 R1 与 R2：--r1-part <LCSC> --r2-part <LCSC>。"
+                "只绑一颗时另一颗是反解出来的，画布上仍然缺一个真实料号")
+        refs, notes = _alloc_refs(["R1", "R2"], used)
+        return design.divider_design(result, refs=refs, part_meta=_part_meta(parts),
+                                     notes=notes)
+    raise design.DesignError(
+        f"落图还不支持拓扑 {topo}（当前：rc_lpf / divider）")
 
 
 def _assert_page_empty(page_uuid: str, label: str) -> None:
@@ -537,12 +793,210 @@ def _assert_page_empty(page_uuid: str, label: str) -> None:
             "换一页（--page），或先清空该页再落——不在别人的图上叠画")
 
 
-def _deck_cross_check(result: dict) -> tuple[dict, list[str]]:
+def _deck_cross_check(topo: str, result: dict) -> tuple[netlist.Deck, list[str]]:
     """同一组数值生成 deck，并核对「要落的」与「仿的」逐项同源。"""
     rl = math.inf if result.get("rl_ohm") is None else result["rl_ohm"]
-    deck = netlist.rc_lpf_deck(result["R"], result["C"], result["rs_ohm"], rl,
-                               fmin=10, fmax=1e6)
+    if topo == "rc_lpf":
+        deck = netlist.rc_lpf_deck(result["R"], result["C"], result["rs_ohm"], rl,
+                                   fmin=10, fmax=1e6)
+    elif topo == "divider":
+        deck = netlist.divider_deck(result["vin"], result["R1"], result["R2"], rl)
+    else:
+        raise design.DesignError(f"没有 {topo} 的 deck 生成器")
     return deck, deck.check()
+
+
+def _design_part_values(topo: str, result: dict) -> list[tuple[str, str, float]]:
+    """模型侧的 (role, kind, value)：用于和画布上的器件按类型+数值配对。"""
+    if topo == "rc_lpf":
+        return [("R", "resistor", float(result["R"])),
+                ("C", "capacitor", float(result["C"]))]
+    if topo == "divider":
+        return [("R1", "resistor", float(result["R1"])),
+                ("R2", "resistor", float(result["R2"]))]
+    raise design.DesignError(f"没有 {topo} 的画布配对规则")
+
+
+def _match_refs(wanted: list[tuple[str, str, float]],
+                values: dict[str, dict], rel: float = 1e-6):
+    """把设计角色配到画布位号：按 (类型, 数值) 唯一匹配，配不上就报错。"""
+    mapping: dict[str, str] = {}
+    problems: list[str] = []
+    used: set[str] = set()
+    for role, kind, val in wanted:
+        hit = None
+        for ref, meta in sorted(values.items()):
+            if ref in used:
+                continue
+            k = meta.get("kind")
+            if not k:
+                k = {"R": "resistor", "C": "capacitor"}.get(ref[:1].upper())
+            if k != kind:
+                continue
+            try:
+                v = netlist.parse_component_value(meta.get("value"))
+            except netlist.ConnectivityError:
+                continue
+            if abs(v - val) <= rel * max(abs(val), 1e-30):
+                hit = ref
+                break
+        if hit is None:
+            problems.append(
+                f"设计里的 {role}={units.fmt(val, 'F' if kind == 'capacitor' else 'Ω')} "
+                f"在画布上找不到同类型同数值的器件")
+        else:
+            used.add(hit)
+            mapping[role] = hit
+    return mapping, problems
+
+
+def _build_canvas_deck(args: argparse.Namespace, result: dict,
+                       parts: list[dict]) -> dict:
+    """读画布 connectivity + 器件 Value，生成 deck 并与模型 deck 结构核对。"""
+    if result.get("C_nominal") is not None:
+        raise ParamError(
+            "画布 deck 的元件值是标称值，偏压是工作点修正，两者不能混在一起："
+            "请去掉 --from-canvas（用模型 deck 对拍），或去掉 --bias-v（只核对画布结构）")
+    page_uuid = canvas.resolve_page(args.page)
+    conn = canvas.connectivity(page_uuid)
+    values = canvas.components_with_values(page_uuid)
+    table = ParamTable()
+    for ref, meta in values.items():
+        rec = table.get(meta.get("lcsc") or "")
+        if rec:
+            meta["kind"] = rec.kind
+    wanted = _design_part_values(args.topo, result)
+    mapping, ref_problems = _match_refs(wanted, values)
+    boundary, boundary_notes = netlist.boundary_elements(args.topo, result)
+
+    if args.topo == "rc_lpf":
+        analyses = ("ac", "op", "tran")
+        rl = math.inf if result["rl_ohm"] is None else float(result["rl_ohm"])
+        tstop, tstep = xcheck._timing(float(result["R"]), float(result["C"]),
+                                      float(result["rs_ohm"]), rl, 0.0,
+                                      float(result["fc_actual_hz"]))
+    else:
+        analyses = ("op",)
+        tstop = tstep = None
+    cdeck = netlist.from_connectivity(
+        conn, values, topology=args.topo, boundary=boundary,
+        analyses=analyses, tstop=tstop, tstep=tstep)
+    mdeck, mproblems = _deck_cross_check(args.topo, result)
+    structure = (netlist.isomorphic(mdeck.text, cdeck.text, name_map=mapping)
+                 if not ref_problems else list(ref_problems))
+
+    expected: dict[str, float] = {}
+    for role, _kind, val in wanted:
+        if role in mapping:
+            expected[mapping[role]] = val
+    for b in boundary:
+        if b.get("value") is not None:
+            expected[b["name"]] = float(b["value"])
+    value_problems = []
+    for name, want in expected.items():
+        got = cdeck.values.get(name)
+        if got is None:
+            value_problems.append(f"画布 deck 缺少 {name}")
+        elif abs(got - want) > 1e-9 * max(abs(want), 1e-30):
+            value_problems.append(f"{name} 数值：画布 {got!r} / 模型 {want!r}")
+    readback = cdeck.check()
+
+    rows = [
+        {"name": "ref_match", "value": f"{len(mapping)}/{len(wanted)}",
+         "limit": "全部配对", "pass": not ref_problems,
+         "note": "；".join(ref_problems)},
+        {"name": "canvas_values", "value": f"{len(expected) - len(value_problems)}/{len(expected)}",
+         "limit": "全部一致", "pass": not value_problems,
+         "note": "；".join(value_problems)},
+        {"name": "canvas_structure", "value": "同构" if not structure else "不同",
+         "limit": "节点可改名后等价", "pass": not structure,
+         "note": "；".join(structure)},
+        {"name": "deck_readback", "value": f"{len(readback)} 处",
+         "limit": "0 处", "pass": not readback,
+         "note": "；".join(readback)},
+    ]
+    return {
+        "page": {"uuid": page_uuid, "label": args.page},
+        "mapping": mapping,
+        "canvas": {"parts": {r: {"lcsc": v.get("lcsc"), "value": v.get("value")}
+                             for r, v in sorted(values.items())},
+                   "nets": sorted(n["name"] for n in conn.get("nets") or [])},
+        "criteria": rows,
+        "model_deck": {"path": None, "text": mdeck.text, "values": mdeck.values,
+                       "assertions": mproblems},
+        "canvas_deck": {"path": None, "text": cdeck.text, "values": cdeck.values,
+                        "origin": "canvas", "notes": boundary_notes},
+        "verdict": "match" if all(r["pass"] for r in rows) else "mismatch",
+        "_deck": cdeck,
+    }
+
+
+def _strip_deck_texts(info: dict) -> None:
+    """报告/JSON 里不重复放大段网表文本（文件里已经有了）。"""
+    for key in ("model_deck", "canvas_deck"):
+        block = info.get(key)
+        if isinstance(block, dict):
+            block.pop("text", None)
+
+
+def _print_canvas_deck(info: dict) -> None:
+    page = info["page"]
+    print(f"页面: {page['label']}（{page['uuid']}）")
+    print(f"画布器件: " + "、".join(
+        f"{r}={v.get('value')}({v.get('lcsc')})" for r, v in info["canvas"]["parts"].items()))
+    print(f"画布网络: " + "、".join(info["canvas"]["nets"]))
+    print(f"角色→位号: " + "、".join(f"{k}→{v}" for k, v in info["mapping"].items()))
+    for r in info["criteria"]:
+        mark = "✓" if r["pass"] else "✗"
+        print(f"  {mark} {r['name']:16} {r['value']}  （要求 {r['limit']}）"
+              + (f"  {r['note']}" if r.get("note") else ""))
+    print(f"结论: {info['verdict']}（画布 deck 与模型 deck 结构"
+          + ("等价" if info["verdict"] == "match" else "不等价") + "）")
+
+
+def cmd_deck(args: argparse.Namespace) -> int:
+    result, parts = _solve_from_args(args)
+    if result.get("feasibility") == "infeasible":
+        print("✗ 无解，无法生成 deck")
+        for e in result.get("errors", []):
+            print("  " + e)
+        return 2
+    if not args.page:
+        print("✗ deck 需要 --page：读的是画布，不是本地模型", file=sys.stderr)
+        return 2
+    info = _build_canvas_deck(args, result, parts)
+    info.pop("_deck", None)
+    outdir = Path(args.out or "out") / "deck" / (args.report or f"{args.topo}_canvas")
+    outdir.mkdir(parents=True, exist_ok=True)
+    (outdir / "model.cir").write_text(info["model_deck"]["text"], encoding="utf-8")
+    (outdir / "canvas.cir").write_text(info["canvas_deck"]["text"], encoding="utf-8")
+    info["model_deck"]["path"] = str(outdir / "model.cir")
+    info["canvas_deck"]["path"] = str(outdir / "canvas.cir")
+    _strip_deck_texts(info)
+    if args.probe_export:
+        ok, detail = canvas.spice_netlist_export()
+        info["platform_export"] = {"available": ok, "detail": detail}
+    (outdir / "deck.json").write_text(
+        json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    info["artifacts"] = {"dir": str(outdir),
+                         "model": str(outdir / "model.cir"),
+                         "canvas": str(outdir / "canvas.cir")}
+    if args.report:
+        extras = {"canvas_deck": info, "topology_meta": _topology_meta(args.topo),
+                  "params": parts}
+        r = report.design_report(result, extras)
+        jp, mp = report.write(r, str(outdir), args.report)
+        info["artifacts"].update({"report_json": jp, "report_md": mp})
+    if args.json:
+        _dump(info)
+    else:
+        _print_canvas_deck(info)
+        if "platform_export" in info:
+            pe = info["platform_export"]
+            print(f"平台导出 sch netlist --type spice: "
+                  + ("可用" if pe["available"] else f"不可用（{pe['detail']}）"))
+        print(f"deck: {info['artifacts']['model']}  {info['artifacts']['canvas']}")
+    return 0 if info["verdict"] == "match" else 2
 
 
 def _do_reconcile(d: design.Design, page_uuid: str) -> dict:
@@ -631,7 +1085,7 @@ def cmd_layout(args: argparse.Namespace) -> int:
     page_uuid = canvas.resolve_page(args.page)
     _assert_page_empty(page_uuid, args.page)
     d = _build_design(args.topo, result, parts)
-    deck, deck_problems = _deck_cross_check(result)
+    deck, deck_problems = _deck_cross_check(args.topo, result)
     design_problems = d.assert_deck_matches(deck.values)
 
     outdir = Path(args.out or "out") / "layout" / (args.report or args.topo)
@@ -661,6 +1115,9 @@ def cmd_layout(args: argparse.Namespace) -> int:
 
     if not args.json:
         _print_plan(d, page_uuid, pb, deck_problems, design_problems, plan_path, pb_path)
+        if result.get("C_nominal") is not None:
+            print(f"  偏压后 C = {result['C_eff_human']}（标称 {result['C_nominal_human']}；"
+                  "deck 用有效值，画布仍放标称料）")
 
     if deck_problems or design_problems:
         # 要落的和仿的不是同一组数：不写画布（ADR-012）
@@ -770,7 +1227,8 @@ def cmd_params(args: argparse.Namespace) -> int:
         print(f"  有容差语义 {st['tolerance_applicable']} 条，已知 "
               f"{st['applicable_known']} ({100*st['applicable_known_pct']:.1f}%)")
         print(f"  来源+日期 {st['with_source']}/{st['count']}；"
-              f"手册页码 {st['with_datasheet_pages']}/{st['count']}")
+              f"手册页码 {st['with_datasheet_pages']}/{st['count']}；"
+              f"显式分布 {st['with_distribution']}/{st['count']}")
         for kind, k in sorted(st["by_kind"].items()):
             print(f"  - {kind:10} {k['known']}/{k['count']}")
         print()
@@ -790,13 +1248,33 @@ def cmd_params(args: argparse.Namespace) -> int:
 
     if args.params_cmd == "bias":
         rec = table.require(args.lcsc)
-        ratio, status = rec.dc_bias_factor(args.voltage)
+        ass = rec.dc_bias_assessment(args.voltage, args.temp)
+        ratio = ass["factor"]
+        status = ass["status"]
         if ratio is None:
             print(f"{rec.lcsc} {rec.mpn} @ {args.voltage:g}V: 不可评估（{status}）")
+            rng = rec.dc_bias_range
+            if rng:
+                print(f"  曲线范围 0–{rng[1]:g}V（{rec.dc_bias_conditions()}）")
             print("  不把未知当 1.0；报告会标注“偏压降容未评估”")
             return 0
+        nominal = rec.numeric_value() if rec.value else None
+        eff = f"，有效容值 {units.fmt(nominal * ratio, 'F')} / 标称 {rec.value}" if nominal else ""
         print(f"{rec.lcsc} {rec.mpn} @ {args.voltage:g}V: "
-              f"C/C0 = {ratio:.3f}（{status}）")
+              f"C/C0 = {ratio:.3f}{eff}")
+        rng = rec.dc_bias_range or (0.0, 0.0)
+        meta = rec.dc_bias_meta or {}
+        print(f"  曲线: {len(rec.dc_bias)} 点，0–{rng[1]:g}V，"
+              f"@ {rec.dc_bias_conditions()}（{meta.get('axis', 'delta_c_percent')} → C/C0）")
+        if meta.get("source_url"):
+            sha = (meta.get("curve_sha256") or "")[:12]
+            print(f"  来源: {meta['source_url']}")
+            print(f"        曲线指纹 {sha}…，取于 {meta.get('fetched_at')}，"
+                  f"{meta.get('part_number_note', '')}".rstrip("，"))
+        if meta.get("cross_checked_url"):
+            print(f"  同源核对: {meta['cross_checked_url']}（逐点一致）")
+        if args.temp is not None:
+            print(f"  温度 {args.temp:g}℃：与曲线条件一致，可直接使用")
         return 0
 
     raise ParamError(f"未知 params 子命令: {args.params_cmd}")
@@ -819,7 +1297,8 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in (("solve", "给定指标反解元件值"),
                             ("simulate", "AC 扫频 + 容差包络 + Monte Carlo"),
                             ("xcheck", "解析法 vs ngspice 对拍（阶段 2）"),
-                            ("layout", "落图：设计网表 → playbook（--apply 才写画布）")):
+                            ("layout", "落图：设计网表 → playbook（--apply 才写画布）"),
+                            ("deck", "从画布 connectivity 生成 deck，并与模型 deck 结构核对")):
         s = sub.add_parser(name, help=help_text)
         s.add_argument("--topo", required=True, choices=sorted(REGISTRY))
         s.add_argument("--json", action="store_true")
@@ -831,6 +1310,12 @@ def build_parser() -> argparse.ArgumentParser:
                        help="绑定真实电阻料号（LCSC C 编号），值/容差都取自参数表")
         s.add_argument("--c-part", default=None,
                        help="绑定真实电容料号（LCSC C 编号），值/容差都取自参数表")
+        s.add_argument("--r1-part", default=None, help="分压 R1 的 LCSC 料号")
+        s.add_argument("--r2-part", default=None, help="分压 R2 的 LCSC 料号")
+        s.add_argument("--bias-v", type=float, default=None,
+                       help="电容直流偏压工作点（V）；需 --c-part，缺曲线即报错")
+        s.add_argument("--temp", type=float, default=None,
+                       help="环境温度 ℃；电阻温漂进 MC 额外不确定度，不改名义值")
         # rc_lpf
         s.add_argument("--fc", help="目标截止频率，如 1k")
         s.add_argument("--rs", default="0", help="源阻抗，如 1k")
@@ -853,6 +1338,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="覆盖电阻容差（默认从参数表取；未绑定器件时 1%%）")
             s.add_argument("--tol-c", default=None,
                            help="覆盖电容容差（默认从参数表取；未绑定器件时 10%%）")
+            s.add_argument("--dist", default="auto", choices=["auto", "uniform", "normal"],
+                           help="MC 分布：auto=按参数表（缺省 uniform）")
             s.add_argument("--no-png", action="store_true")
         if name == "xcheck":
             s.add_argument("--fmin", default="10")
@@ -865,6 +1352,14 @@ def build_parser() -> argparse.ArgumentParser:
                            help="串联 ESL（如 10u），用于观察振铃/过冲；0 表示理想一阶")
             s.add_argument("--no-tran", action="store_true", help="跳过瞬态对拍")
             s.add_argument("--no-png", action="store_true")
+            s.add_argument("--from-canvas", action="store_true",
+                           help="SPICE 侧改用画布 connectivity 生成的 deck（需 --page）")
+            s.add_argument("--page", default=None, help="--from-canvas 时的原理图页")
+        if name == "deck":
+            s.add_argument("--page", required=True,
+                           help="要读的原理图页（uuid 或页名）")
+            s.add_argument("--probe-export", action="store_true",
+                           help="顺带探测平台 sch netlist --type spice 是否可用")
         if name == "layout":
             s.add_argument("--page", required=True,
                            help="目标原理图页（uuid 或页名）；落图只写这一页")
@@ -875,7 +1370,7 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--dx", type=float, default=120.0,
                            help="器件间距（图纸单位）")
         funcs = {"solve": cmd_solve, "simulate": cmd_simulate,
-                 "xcheck": cmd_xcheck, "layout": cmd_layout}
+                 "xcheck": cmd_xcheck, "layout": cmd_layout, "deck": cmd_deck}
         s.set_defaults(func=funcs[name])
 
     pr = sub.add_parser("params", help="参数表：列表/详情/审计/偏压")
@@ -892,6 +1387,8 @@ def build_parser() -> argparse.ArgumentParser:
     pb = psub.add_parser("bias", help="按偏压查电容保持率")
     pb.add_argument("lcsc")
     pb.add_argument("--voltage", type=float, required=True)
+    pb.add_argument("--temp", type=float, default=None,
+                    help="工作温度 ℃；与曲线条件不同则判不可评估（TCC×偏压未建模）")
     pr.set_defaults(func=cmd_params)
 
     rc = sub.add_parser("reconcile", help="落图对账：画布回读 vs 设计网表（阶段 3）")
@@ -929,6 +1426,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except design.DesignError as exc:
         print(f"✗ 落图设计不成立: {exc}", file=sys.stderr)
+        return 2
+    except netlist.ConnectivityError as exc:
+        print(f"✗ 画布网表不可用: {exc}", file=sys.stderr)
         return 2
     except canvas.CanvasMissing as exc:
         print(f"✗ {exc}", file=sys.stderr)

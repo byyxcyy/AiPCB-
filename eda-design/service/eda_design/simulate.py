@@ -74,13 +74,30 @@ def ac_sweep(R: float, C: float, rs: float, rl: float,
 
 def monte_carlo(R: float, C: float, rs: float, rl: float,
                 tol_r: float = 0.01, tol_c: float = 0.10,
-                n: int = 200, seed: int = 20261210) -> dict:
-    """均匀分布抽样（v1）；后续按参数表的真实分布替换。"""
+                n: int = 200, seed: int = 20261210,
+                dist_r: dict | None = None, dist_c: dict | None = None,
+                shift_r: float = 1.0, shift_c: float = 1.0,
+                extra_r: float = 0.0, extra_c: float = 0.0) -> dict:
+    """按参数表给出的分布抽样（ADR-018）。
+
+    - ``dist_*``：``{"kind": "uniform"}`` 或 ``{"kind": "normal", "sigmas_at_limit": 3,
+      "truncate": true}``；None 表示参数表没给分布，退回均匀（并写进结果）。
+    - ``shift_*``：确定性乘子（偏压降容、显式工作点修正）。它**不是**随机量，
+      不参与分布，但会改变每个样本的中心。
+    - ``extra_*``：额外的相对不确定度（如电阻温漂上限），按同一分布类型抽样。
+
+    不把"没建模的不确定性"混进随机量：偏压是查表得到的确定乘子，
+    温度耦合没有模型时直接拒绝（见 ``cli``），不在这里偷偷加方差。
+    """
+    if n <= 0:
+        raise ValueError("Monte Carlo 样本数必须 > 0")
     rng = random.Random(seed)
+    model_r = _relative_model(tol_r, dist_r)
+    model_c = _relative_model(tol_c, dist_c)
     fcs = []
     for _ in range(n):
-        rr = R * (1 + rng.uniform(-tol_r, tol_r))
-        cc = C * (1 + rng.uniform(-tol_c, tol_c))
+        rr = R * shift_r * (1 + _sample_rel(rng, model_r) + _sample_rel(rng, model_r, extra_r))
+        cc = C * shift_c * (1 + _sample_rel(rng, model_c) + _sample_rel(rng, model_c, extra_c))
         fcs.append(rc_lpf.fc_of(rr, cc, rs, rl))
     fcs.sort()
 
@@ -88,13 +105,68 @@ def monte_carlo(R: float, C: float, rs: float, rl: float,
         idx = min(len(fcs) - 1, max(0, int(round(p * (len(fcs) - 1)))))
         return fcs[idx]
 
+    def describe(rec: dict | None, tol: float, extra: float) -> dict:
+        m = _relative_model(tol, rec)
+        return {"kind": m["kind"], "limit_frac": tol,
+                "sigmas_at_limit": m.get("sigmas_at_limit"),
+                "truncate": m.get("truncate"),
+                "extra_limit_frac": extra}
+
     return {
         "n": n, "seed": seed,
         "tolerance": {"R": tol_r, "C": tol_c},
+        "distribution": {"R": describe(dist_r, tol_r, extra_r),
+                         "C": describe(dist_c, tol_c, extra_c)},
+        "shifts": {"R": shift_r, "C": shift_c},
         "fc_p05_hz": pct(0.05), "fc_p50_hz": pct(0.50), "fc_p95_hz": pct(0.95),
         "spread_pct": 100 * (pct(0.95) - pct(0.05)) / pct(0.50),
-        "note": "均匀分布假设；真实分布应由参数表给出（未接入前仅作上限估计）",
+        "model": (f"R = R0 × {shift_r:g} × (1 + tol_R + extra_R)；"
+                  f"C = C0 × {shift_c:g} × (1 + tol_C + extra_C)"),
+        "note": _dist_note(model_r, model_c),
     }
+
+
+def _relative_model(limit: float, dist: dict | None) -> dict:
+    """把参数表的分布声明归一成抽样器参数；缺省 = 均匀（最保守）。"""
+    if dist is None:
+        return {"kind": "uniform", "limit": float(limit)}
+    kind = str(dist.get("kind") or "uniform").lower()
+    if kind not in ("uniform", "normal"):
+        raise ValueError(f"不支持的分布类型: {kind!r}")
+    if kind == "uniform":
+        return {"kind": "uniform", "limit": float(limit)}
+    sigmas = float(dist.get("sigmas_at_limit") or 3.0)
+    if sigmas <= 0:
+        raise ValueError("sigmas_at_limit 必须 > 0")
+    return {"kind": "normal", "sigmas_at_limit": sigmas,
+            "truncate": bool(dist.get("truncate", True)), "limit": float(limit)}
+
+
+def _sample_rel(rng: random.Random, model: dict, limit: float | None = None) -> float:
+    """抽一个相对偏差；limit 给定时覆盖 model 的规格限（用于额外项）。"""
+    L = float(model["limit"] if limit is None else limit)
+    if L <= 0:
+        return 0.0
+    if model["kind"] == "uniform":
+        return rng.uniform(-L, L)
+    sigma = L / model["sigmas_at_limit"]
+    # 截断：重抽到落在 ±L 内；极端情况下夹紧，保证不会给出超规格样本
+    for _ in range(10000):
+        x = rng.gauss(0.0, sigma)
+        if not model.get("truncate", True) or abs(x) <= L:
+            return x
+    return max(-L, min(L, x))
+
+
+def _dist_note(model_r: dict, model_c: dict) -> str:
+    def one(name: str, m: dict) -> str:
+        if m["kind"] == "uniform":
+            return f"{name} 均匀（只知道限值，上限估计）"
+        return (f"{name} 截断正态（规格限 = {m['sigmas_at_limit']:g}σ）"
+                if m.get("truncate", True) else
+                f"{name} 正态（规格限 = {m['sigmas_at_limit']:g}σ，未截断）")
+    return one("R", model_r) + "；" + one("C", model_c)
+
 
 
 def plot_png(sweep: Sweep, out: str, title: str = "RC LPF — nominal vs tolerance band",

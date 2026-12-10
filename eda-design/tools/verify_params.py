@@ -11,10 +11,23 @@ package / voltage / dielectric；不一致即非零退出。
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
-E = "easyeda"
+
+def _easyeda() -> str:
+    hit = shutil.which("easyeda")
+    if hit:
+        return hit
+    for cand in (pathlib.Path.home() / ".local/bin/easyeda",
+                 pathlib.Path("/usr/local/bin/easyeda")):
+        if cand.exists():
+            return str(cand)
+    raise SystemExit("✗ 未找到 easyeda CLI（参数表核对需要只读的 lib 查询）")
+
+
+E = _easyeda()
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TABLE = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "data/params/params.json"
 
