@@ -142,8 +142,8 @@ def compare(design: Design, read_result: dict,
         got = parts.get(p.ref)
         if not got:
             continue
-        if p.kind == "opamp":
-            # 运放的 Value 属性是 `={Manufacturer Part}`（有些库干脆为空），
+        if p.kind in ("opamp", "ldo"):
+            # 运放与 LDO 的 Value 属性是 `={Manufacturer Part}`（有些库干脆为空），
             # 数值比对没有意义；型号才是身份，按 MPN 比。
             got_v = got.get("mpn") or got.get("value")
             want_v = p.mpn or p.display

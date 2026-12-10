@@ -18,6 +18,7 @@
     <button class="tab is-active" data-topo="rc_lpf" role="tab" aria-selected="true">RC 低通</button>
     <button class="tab" data-topo="divider" role="tab" aria-selected="false">电阻分压</button>
     <button class="tab" data-topo="sallen_key" role="tab" aria-selected="false">Sallen-Key</button>
+    <button class="tab" data-topo="ldo_stability" role="tab" aria-selected="false">LDO 稳定</button>
   </div>
   <div class="status">
     <span class="dot" id="conn-dot" title="服务连接"></span>
@@ -104,6 +105,25 @@
           <option value="uniform">强制均匀</option>
           <option value="normal">强制正态 3σ</option>
         </select></label>
+    </form>
+
+    <form id="form-ldo" class="form" hidden autocomplete="off">
+      <label class="field"><span>输入 Vin</span>
+        <input id="ldo-vin" name="vin" value="5" spellcheck="false"></label>
+      <label class="field"><span>负载 Iout <em>A</em></span>
+        <input id="ldo-iout" name="iout" value="0.5" spellcheck="false"></label>
+      <label class="field"><span>环境 Ta <em>℃</em></span>
+        <input id="ldo-ta" name="ta" value="25" spellcheck="false"></label>
+      <label class="field"><span>LDO</span>
+        <select id="ldo-part" name="part"></select></label>
+      <label class="field"><span>输出电容 COUT</span>
+        <select id="ldo-cout" name="cout_part"></select></label>
+      <label class="field"><span>输入电容 CIN</span>
+        <select id="ldo-cin" name="cin_part"></select></label>
+      <label class="field"><span>旁路 CBYP</span>
+        <select id="ldo-cbyp" name="cbyp_part"></select></label>
+      <label class="field"><span>ESR 频点 <em>Hz</em></span>
+        <input id="ldo-esr-freq" name="esr_freq" placeholder="100k（假设）" inputmode="decimal"></label>
     </form>
 
     <p class="hint" id="input-hint"></p>

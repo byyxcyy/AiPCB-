@@ -41,12 +41,23 @@ DEFAULT_SK = {
     "c1_part": "C84723", "c2_part": "C1613",
     "opamp_part": "C398358",
 }
+# LDO 的默认值就是 v0.15 落到真实画布 LDO_S6 的那一组：
+# TLV76733（C2867572）+ 10µF/25V 输出 + 1µF/50V 输入 + 100nF 旁路。
+# CIN/CBYP 是"只落图"的角色：判稳定性不需要，但落图要它们（ADR-031 拍板 1）。
+DEFAULT_LDO = {
+    "vin": "5", "iout": "0.5", "ta": "25",
+    "part": "C2867572", "cout_part": "C15850",
+    "cin_part": "C15849", "cbyp_part": "C1525",
+    "esr_freq": "",
+}
 
 # 每个拓扑的容差角色（SK 四颗各自有容差，不能用一个 ±1%/±10% 代表整张图）
 ROLES = {
     "rc_lpf": ("R", "C"),
     "divider": ("R1", "R2"),
     "sallen_key": ("R1", "R2", "C1", "C2"),
+    # LDO 没有被反解的元件值，也没有容差分析：电容值来自参数表，判据是窗口
+    "ldo_stability": (),
 }
 
 UNCOVERED = [
@@ -63,6 +74,19 @@ UNCOVERED_SK = [
     "偏压：SK 有两颗电容、工作点要逐颗给，本版未接入（unknown ≠ 1.0）",
     "温度：只对 rc_lpf 的电阻温漂建模；SK 的电容 TCC 未建模",
     "二阶模型的容差包络是 16 个角点（每颗元件取 ± 极值），不是逐点扫描",
+]
+
+UNCOVERED_LDO = [
+    "相位裕度/环路增益：没有厂商的 A0/极点参数，本版不反推 PM；"
+    "稳定性只按手册声明的 COUT/ESR 窗口判定（ADR-030）",
+    "ESR 的温度与直流偏压依赖：曲线是 25℃/0V 典型值，Tj 与输出偏压下的偏移未建模",
+    "ESR 的判定频点是工程假设（默认 100kHz）：手册通常不给测试频率，"
+    "同一颗电容在 100kHz 与 1MHz 可差 2 倍",
+    "θJA 的板级差异：手册值是 JEDEC 测试板；实际铜面积/层数/散热过孔未建模",
+    "负载瞬态、纹波、PSRR、噪声：未评估（只看直流工作点与稳定性窗口）",
+    "CIN/CBYP 只落图：CIN 只判耐压降额（容值不判），CBYP 不进任何判据",
+    "EN 固定绑 VIN（常开）：外部使能控制与上电时序未建模",
+    "本拓扑没有 SPICE 对拍：LDO 没有 AC/瞬态网表，所以面板禁用对拍按钮",
 ]
 
 DECISIONS = [
@@ -85,18 +109,18 @@ def params_dir() -> Path:
 
 def _norm(payload: dict) -> dict:
     topo = str(payload.get("topo") or "").strip()
-    if topo not in ("rc_lpf", "divider", "sallen_key"):
+    if topo not in ("rc_lpf", "divider", "sallen_key", "ldo_stability"):
         raise ValueError(
-            f"面板暂不支持拓扑 {topo!r}（支持 rc_lpf / divider / sallen_key；"
-            "LDO 的 CLI/报告已支持，面板与落图在下一站）")
+            f"面板暂不支持拓扑 {topo!r}（支持 rc_lpf / divider / sallen_key / "
+            "ldo_stability）")
     base = dict({"rc_lpf": DEFAULT_RC, "divider": DEFAULT_DIVIDER,
-                 "sallen_key": DEFAULT_SK}[topo])
+                 "sallen_key": DEFAULT_SK, "ldo_stability": DEFAULT_LDO}[topo])
     for k in base:
         if payload.get(k) not in (None, ""):
             base[k] = payload[k]
     # 允许显式清空可选绑定
     for k in ("r_part", "c_part", "r1_part", "r2_part", "c1_part", "c2_part",
-              "opamp_part"):
+              "opamp_part", "part", "cout_part", "cin_part", "cbyp_part"):
         if k in payload and payload[k] in (None, ""):
             base[k] = None
     for k in ("bias_v", "temp", "vout_pk"):
@@ -110,6 +134,19 @@ def _norm(payload: dict) -> dict:
         raise ValueError("偏压必须 ≥ 0V")
     if base.get("temp") is not None and not (-55.0 <= float(base["temp"]) <= 200.0):
         raise ValueError("温度应在 -55..200℃（超出就不该外推）")
+    if topo == "ldo_stability":
+        # LDO 没有可扫的传递函数：MC 和偏压输入都是"看起来在算"的假象，
+        # 直接报错而不是静默忽略（与 SK 的偏压口径一致）。
+        for key, why in (("mc", "LDO 没有容差分析：判据是压差/结温/窗口，不是分布"),
+                         ("bias_v", "LDO 不接偏压输入：输出电容的偏压由 Vout 决定，"
+                                    "工具会自动乘降容（--bias-v 属 rc_lpf）")):
+            if payload.get(key) not in (None, ""):
+                raise ValueError(why)
+        for key, label in (("vin", "Vin"), ("iout", "Iout"), ("ta", "Ta")):
+            if not str(base.get(key) or "").strip():
+                raise ValueError(f"LDO 需要 {label}（工作点决定压差与结温）")
+        if not base.get("part"):
+            raise ValueError("LDO 必须绑定芯片库型号（--part）")
     if topo == "sallen_key":
         # SK 不接偏压：工作点要逐颗给，单个 --bias-v 表达不了（ADR-024）
         if base.get("bias_v") is not None:
@@ -143,6 +180,11 @@ def _namespace(spec: dict) -> SimpleNamespace:
         c_series="E12", r_series="E96",
         vin=spec.get("vin") or "", vout=spec.get("vout") or "",
         r_total=spec.get("r_total") or None, i_ma=spec.get("i_ma") or None,
+        # LDO：芯片库型号 + 三颗电容 + ESR 频点（空 = 默认 100k，标为假设）
+        part=spec.get("part"), cout_part=spec.get("cout_part"),
+        cin_part=spec.get("cin_part"), cbyp_part=spec.get("cbyp_part"),
+        iout=spec.get("iout"), ta=spec.get("ta"),
+        esr_freq=spec.get("esr_freq") or None,
     )
 
 
@@ -194,6 +236,11 @@ def analyze(payload: dict) -> dict:
         sweep, mc = _simulate_sk(spec, result, tol_info, dists)
         t_sim = time.perf_counter()
         margin_items = margins.for_sallen_key(result, mc, display_parts, None, topo_meta)
+    elif spec["topo"] == "ldo_stability":
+        # 没有扫频/MC：LDO 判的是直流工作点 + 手册窗口。
+        # sweep/mc 显式 None，让前端与测试都能断言"没有假装仿真"（ADR-030）。
+        t_sim = time.perf_counter()
+        margin_items = margins.for_ldo(result, None, display_parts, None, topo_meta)
     else:
         t_sim = time.perf_counter()
         margin_items = margins.for_divider(result, None, display_parts, None, topo_meta)
@@ -201,6 +248,8 @@ def analyze(payload: dict) -> dict:
     out = _base_payload(result, display_parts, spec, topo_meta, table, tol_info)
     out["sweep"] = sweep.to_dict() if sweep else None
     out["mc"] = mc
+    out["esr_curve"] = (_esr_curve(result, display_parts, table)
+                        if spec["topo"] == "ldo_stability" else None)
     out["margins"] = [m.to_dict() for m in margin_items]
     out["margin_summary"] = margins.summarize(margin_items)
     out["candidates"] = _candidates(spec, result, parts, table, margin_items)
@@ -324,6 +373,7 @@ def _base_payload(result: dict, parts: list[dict], spec: dict, topo_meta: dict,
         "tolerances": tol_info,
         "provenance": _provenance(result, parts, spec, topo_meta, table),
         "params_catalog": _catalog(table),
+        "ldo_catalog": _ldo_catalog() if spec["topo"] == "ldo_stability" else [],
         "sweep": None,
         "mc": None,
         "fidelity": "analytic",
@@ -385,6 +435,40 @@ def _formulas(result: dict, spec: dict) -> list[dict]:
              "substituted": f"Rl={rl_s}",
              "value": f"{result['dc_gain']:.4f}"},
         ]
+    if spec["topo"] == "ldo_stability":
+        win = result.get("esr_window_ohm")
+        return [
+            {"label": "压差",
+             "expr": "headroom = Vin − Vout；要求 ≥ Vdo(Iout)",
+             "substituted": f"{result['vin_v']:g} − {result['vout_v']:g} = "
+                            f"{result['headroom_v']:.4g} V；手册上限 "
+                            f"{result.get('dropout_v') if result.get('dropout_v') is not None else '—'} V",
+             "value": (f"余量 {result['dropout_margin_pct']:+.1f}%"
+                       if result.get("dropout_margin_pct") is not None else "不可评估")},
+            {"label": "功耗",
+             "expr": "Pd = (Vin−Vout)·Iout + Vin·Iq_max",
+             "substituted": f"({result['vin_v']:g}−{result['vout_v']:g})·{result['iout_a']:g} "
+                            f"+ {result['vin_v']:g}·{result['part'].get('iq_max_a', 0):g}",
+             "value": f"{result['pd_w']:.4g} W"},
+            {"label": "结温",
+             "expr": "Tj = Ta + Pd·θJA",
+             "substituted": f"{result['ta_c']:g} + {result['pd_w']:.4g}·"
+                            f"{result['theta_ja_c_per_w']:g}",
+             "value": f"{result['tj_c']:.1f} ℃ / {result['tj_max_c']:g} ℃"},
+            {"label": "有效容值",
+             "expr": "Cout_eff = Cout · dc_bias_factor(Vout)",
+             "substituted": f"{result.get('cout_uf') or 0:.4g} µF × 偏压 "
+                            f"{result['vout_v']:g} V 保持率",
+             "value": (f"{result['cout_eff_uf']:.4g} µF"
+                       if result.get("cout_eff_uf") is not None else "未绑定")},
+            {"label": "ESR 窗口",
+             "expr": "ESR_min ≤ ESR(Cout, f) ≤ ESR_max",
+             "substituted": (f"f = {result['esr_freq_hz']/1e3:.4g} kHz；窗口 "
+                             f"[{win[0]*1e3:g}, {win[1]*1e3:g}] mΩ" if win else "手册未给窗口"),
+             "value": (f"{result['esr_ohm']*1e3:.4g} mΩ"
+                       if result.get("esr_ohm") is not None else "不可评估")},
+        ]
+
     R1, R2 = result["R1"], result["R2"]
     return [
         {"label": "Vout",
@@ -417,6 +501,16 @@ def _catalog(table: ParamTable) -> list[dict]:
 
 def _uncovered(result: dict, spec: dict, parts: list[dict],
                bias: dict | None) -> list[str]:
+    if spec["topo"] == "ldo_stability":
+        items = list(UNCOVERED_LDO)
+        if result.get("stability") == "not_evaluated":
+            items.insert(0, "稳定性不可评估：" + (result.get("esr_note") or
+                                                  "手册未给窗口 / 缺 ESR 数据"))
+        if result.get("esr_freq_assumed"):
+            items.insert(0, "ESR 频点是默认值 100kHz（工程假设），不是厂商条件")
+        if not result.get("cout_uf"):
+            items.insert(0, "未绑定输出电容：容值与 ESR 窗口都无法判定")
+        return items
     if spec["topo"] == "sallen_key":
         items = list(UNCOVERED_SK)
         opamp = result.get("opamp_part")
@@ -458,6 +552,8 @@ def _candidates(spec: dict, result: dict, parts: list[dict], table: ParamTable,
             items, excluded = _candidates_rc(spec, result, parts, table)
         elif spec["topo"] == "sallen_key":
             items, excluded = _candidates_sk(spec, result, parts, table)
+        elif spec["topo"] == "ldo_stability":
+            items, excluded = _candidates_ldo(spec, result, parts, table)
         else:
             items, excluded = _candidates_divider(spec, result, parts, table)
     except (ParamError, ValueError) as exc:
@@ -469,6 +565,12 @@ def _candidates(spec: dict, result: dict, parts: list[dict], table: ParamTable,
                 "参数表里没有能让 fc ≤2% 且 Q ≤10% 同时成立的替代料")
         return {"items": items, "excluded": excluded, "price_note": _PRICE_NOTE,
                 "note": note, "opamp_note": _opamp_note(result)}
+    if spec["topo"] == "ldo_stability":
+        note = ("候选只来自参数表里的真实料；三条同时满足才列：ESR(f) 落在手册窗口内、"
+                "有效容值 ≥ 手册稳定性下限、额定电压 ≥ 2×Vout" if items else
+                "参数表里没有同时满足「ESR 在窗口内 + 有效容值够 + 耐压 ≥2×Vout」的替代料")
+        return {"items": items, "excluded": excluded, "price_note": _PRICE_NOTE,
+                "note": note}
     note = ("参数表内没有比现值更接近目标的料" if not items
             else "候选只来自参数表里的真实料；按 |Δfc| 排序")
     return {"items": items, "excluded": excluded, "price_note": _PRICE_NOTE,
@@ -659,6 +761,128 @@ def _candidates_divider(spec: dict, result: dict, parts: list[dict],
     return items[:6], excluded[:4]
 
 
+# LDO 的候选门槛（与判据同一口径，不是"排序副产物"）：
+# ESR(f) 落在手册窗口内 + 有效容值 ≥ 稳定性下限 + 额定 ≥ 2×Vout（工程降额）。
+def _candidates_ldo(spec: dict, result: dict, parts: list[dict],
+                    table: ParamTable) -> tuple[list[dict], list[dict]]:
+    window = result.get("esr_window_ohm")
+    freq = float(result.get("esr_freq_hz") or 1e5)
+    vout = float(result["vout_v"])
+    ceff_min = result.get("cout_effective_min_uf")
+    cur = next((p.get("lcsc") for p in parts if p.get("role") == "COUT"), None)
+    cur_esr = result.get("esr_ohm")
+    items: list[dict] = []
+    excluded: list[dict] = []
+
+    for rec in table.records.values():
+        if rec.kind != "capacitor" or rec.lcsc == cur:
+            continue
+        if not window:
+            excluded.append({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "reason": "该 LDO 手册没有 ESR 窗口：换电容也无法判定稳定性（不借用别家数字）"})
+            continue
+        esr, status = rec.esr_at(freq)
+        if esr is None:
+            excluded.append({"lcsc": rec.lcsc, "mpn": rec.mpn,
+                             "reason": f"ESR 不可评估：{status}"})
+            continue
+        if not (window[0] <= esr <= window[1]):
+            excluded.append({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "reason": f"ESR {esr*1e3:.4g}mΩ @ {freq/1e3:.4g}kHz 不在窗口 "
+                          f"[{window[0]*1e3:g}, {window[1]*1e3:g}]mΩ 内"})
+            continue
+        try:
+            uf = rec.numeric_value() * 1e6
+        except ParamError as exc:
+            excluded.append({"lcsc": rec.lcsc, "mpn": rec.mpn,
+                             "reason": f"容值无法解析：{exc}"})
+            continue
+        ratio, bias_status = rec.dc_bias_factor(vout)
+        eff = uf * (ratio if ratio is not None else 1.0)
+        if ceff_min is not None and eff < ceff_min:
+            excluded.append({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "reason": f"有效容值 {eff:.4g}µF < 稳定性下限 {ceff_min:g}µF"
+                          + ("" if ratio is not None else "（缺偏压曲线，按标称值算）")})
+            continue
+        rated = _rated(rec)
+        if rated is None:
+            excluded.append({"lcsc": rec.lcsc, "mpn": rec.mpn,
+                             "reason": "额定电压未知：无法判 2×Vout 降额"})
+            continue
+        if rated < 2.0 * vout:
+            excluded.append({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "reason": f"额定 {rated:g}V < 2×{vout:g}V（工程降额）"})
+            continue
+        # 排序用"距窗口边界最近的一侧"：越居中越安全
+        thin = min(esr / window[0] - 1.0, window[1] / esr - 1.0)
+        items.append({
+            "lcsc": rec.lcsc, "mpn": rec.mpn, "role": "COUT",
+            "value": rec.value, "tolerance": rec.tolerance,
+            "manufacturer": rec.manufacturer,
+            "esr_ohm": esr, "esr_freq_hz": freq, "margin_frac": thin,
+            "cout_eff_uf": eff, "voltage_rating": rated,
+            "notes": [f"ESR {esr*1e3:.4g}mΩ 距窗口边界 {100*thin:.1f}%；"
+                      f"有效 {eff:.4g}µF；额定 {rated:g}V"],
+            "price": None,
+        })
+    # 距窗口边界越远越安全（thin 越大越好）；同分按料号升序，保证结果稳定
+    items.sort(key=lambda x: (-x["margin_frac"], x["lcsc"]))
+    return items[:6], excluded[:6]
+
+
+def _esr_curve(result: dict, parts: list[dict],
+               table: ParamTable | None = None) -> dict | None:
+    """ESR(f) 曲线（≤80 点，双对数等距降采样）+ 手册窗口 + 判定频点。
+
+    这是**参数表查询**，不是仿真：curve 上的每个点都有厂商出处（``params esr``
+    同一条曲线）。面板把"查表"画成曲线，不能因此叫"仿真过"（06 §1.1）。
+    """
+    cout = next((p for p in parts if p.get("role") == "COUT"), None)
+    if not cout:
+        return None
+    rec = (table or ParamTable()).get(cout.get("lcsc") or "")
+    if rec is None or not rec.has_esr:
+        return {"points": [], "conditions": None,
+                "reason": (rec.esr_note if rec is not None else
+                           "参数表里没有这颗电容"), "window_ohm": None,
+                "marker_hz": None, "marker_ohm": None, "band": None}
+    pts = sorted((float(f), float(r)) for f, r in rec.esr)
+    sampled = _log_sample(pts, 80)
+    window = result.get("esr_window_ohm")
+    band = rec.esr_band(1e4, 1e7)
+    return {
+        "points": [[f, r] for f, r in sampled],
+        "n_total": len(pts),
+        "conditions": rec.esr_conditions(),
+        "window_ohm": list(window) if window else None,
+        "marker_hz": float(result.get("esr_freq_hz") or 1e5),
+        "marker_ohm": result.get("esr_ohm"),
+        "band": band,
+        "source": rec.esr_meta.get("source_url") if rec.esr_meta else None,
+        "fetched_at": rec.esr_meta.get("fetched_at") if rec.esr_meta else None,
+    }
+
+
+def _log_sample(pts: list[tuple[float, float]], limit: int) -> list[tuple[float, float]]:
+    """双对数等距降采样：保留首尾与自谐振谷（曲线的最低点），不改变形状。"""
+    import math as _m
+    if len(pts) <= limit:
+        return pts
+    lo, hi = _m.log10(pts[0][0]), _m.log10(pts[-1][0])
+    want = {lo + (hi - lo) * i / (limit - 1) for i in range(limit)}
+    # 先按目标位置挑最近的点，再强制加入最低点（自谐振谷是关键特征）
+    picked = sorted({min(pts, key=lambda p: abs(_m.log10(p[0]) - x)) for x in want},
+                    key=lambda p: p[0])
+    low = min(pts, key=lambda p: p[1])
+    if low not in picked:
+        picked = sorted([*picked, low], key=lambda p: p[0])
+    return picked
+
+
 def _vout(vin: float, R1: float, R2: float, rl: float) -> float:
     r2p = R2 if math.isinf(rl) else (R2 * rl) / (R2 + rl)
     return vin * r2p / (R1 + r2p)
@@ -685,6 +909,10 @@ def bench(payload: dict, n: int = 20) -> dict:
 def run_xcheck(payload: dict) -> dict:
     """面板的"SPICE 对拍"按钮：同一组元件值，解析 vs ngspice。"""
     result, parts, spec, ns = solve_only(payload)
+    if spec["topo"] == "ldo_stability":
+        raise ValueError(
+            "LDO 没有 AC/瞬态网表可对拍：它是工作点判定（压差/结温/手册窗口），"
+            "面板禁用这个按钮不是降级，而是没有可比的第二条通路（ADR-030）")
     if result.get("feasibility") == "infeasible":
         raise ValueError("无解，无法对拍")
     import tempfile
@@ -716,7 +944,18 @@ def run_xcheck(payload: dict) -> dict:
 
 
 def catalog_endpoint() -> dict:
-    return {"ok": True, "items": _catalog(ParamTable()), "opamps": _opamp_catalog()}
+    return {"ok": True, "items": _catalog(ParamTable()),
+            "opamps": _opamp_catalog(), "ldos": _ldo_catalog()}
+
+
+def _ldo_catalog() -> list[dict]:
+    """LDO 芯片库：下拉框只列登记过引脚全归属 + 手册页码的型号（ADR-031）。"""
+    from .chips import ChipError, LdoTable
+    try:
+        table = LdoTable()
+    except ChipError:
+        return []
+    return [chip.to_dict() for chip in table.records.values()]
 
 
 def _opamp_catalog() -> list[dict]:

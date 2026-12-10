@@ -71,5 +71,5 @@
     "使能/软启动/浪涌电流、输出放电、短路保护未建模"
   ],
   "maturity": "analytic",
-  "maturity_note": "v0.14：手册窗口 + 压差/结温/容值/ESR 判定 + 参数表 ESR 曲线 + CLI/报告/单测；未落图（缺符号与引脚映射回读），未做实板测量，也没有相位裕度模型"
+  "maturity_note": "v0.15：算 → 判 → 落 → 对 → 面板已走完（真实画布 LDO_S6，8 条对账判据全过、pin_net 13/13）；仍标 analytic 而不是 simulated/golden——这两级都要求 SPICE 对拍，而 LDO 没有 AC/瞬态网表，同源核对是「值 + 引脚映射」（ADR-031/032）；也没有实板回填，不能标 measured"
 }

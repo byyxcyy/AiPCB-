@@ -170,6 +170,11 @@ bin/trace layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
     --c1-part C84723 --c2-part C1613 --opamp-part C398358 \
     --page <空页> --apply --report sk_s5
 
+# LDO：4 器件 / 3 网络 / 13 引脚；CIN 落图必填、CBYP 可选（都不进稳定性判据）
+bin/trace layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 \
+    --cout-part C15850 --cin-part C15849 --cbyp-part C1525 \
+    --page <空页> --apply --report ldo_s6
+
 # 写画布 + 立刻回读对账（写后必须回读）
 bin/trace layout ... --page RC_LPF_S3 --apply --report s3_rc
 
@@ -180,7 +185,8 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json
 四条实现上的硬规则：
 
 1. **板外边界显式化**：Rs（源阻抗）、Rl（负载）、Vin（激励）进 deck 不落图，
-   报告里单列。它们不是"忘了画"，是假设。
+   报告里单列。它们不是"忘了画"，是假设。LDO 没有板外边界（三张网络都在板上），
+   也没有 deck——它的同源核对是**值 + 引脚映射**（见 §7.1）。
 2. **位号先分配再落**：平台在项目内位号冲突时会自动改名（实测 R1→R2）。
    落图前读全项目位号、避让、写进报告，否则设计网表与画布永远差一位。
 3. **回读要验页**：`sch read` 的 `context.documentUuid` 必须等于目标页；
@@ -188,9 +194,29 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json
 4. **版式不冒充电气**：`sch check` 的电气类计数（悬空/几何-网表/多网线/交叉/压脚）
    进判据；marker-overlap、titleblock 只进"版式提示"。
 
-连接方式：每条网络用同名 flag（`net_port_in` / `net_port_out` / `ground`），
-电气等价性由官方制造网表背书（`pin_net` 直接读它）。逐条导线的视觉路由属阶段 4，
-不自研排布——版式优化用 `layout-lint` / `destagger` / `autoconnect`。
+连接方式：每条网络用同名 flag（`net_port_in` / `net_port_out` / `ground`，
+电源轨用 `power`），电气等价性由官方制造网表背书（`pin_net` 直接读它）。
+逐条导线的视觉路由属阶段 4，不自研排布——版式优化用 `layout-lint` / `destagger` /
+`autoconnect`。LDO 落完首轮有 10 处 marker 重叠（13 个标记挤在 7 脚符号旁），
+`sch destagger --apply --max-rounds 3` 降到 5；版式只进提示，不进电气判据（ADR-014）。
+
+### 7.1 无 deck 的拓扑：LDO（v0.15）
+
+LDO 没有 AC/瞬态网表，所以 `assert_deck_matches` 这条"仿的 ≡ 落的"证明不适用。
+换成 `design.assert_values_match()` 三条：
+
+| 检查 | 防的错误 |
+|---|---|
+| `COUT` 数值 ≡ 判定用的那颗（`result["cout_uf"]`） | 落一颗、判另一颗 |
+| `CIN`/`CBYP` 数值 ≡ 参数表**当前**记录 | 手改设计网表 / 计划里的旧料 |
+| `U` 的 MPN、脚数、引脚集合、vout ≡ 芯片库条目 | 漏脚（EP/第二个 GND）或换错档位 |
+
+`Part.model="ldo"` 是显式声明"这个器件没有 deck 表示"：`assert_deck_matches`
+遇到它直接抛错，不允许因为"没有数值可比"就默认同源。证明不了的部分
+（没有网表对拍）写进报告，而不是把这一节删掉。
+
+落图前还会用 `lib by-lcsc` 复核 `deviceUuid`：与芯片库不一致就拒绝，
+因为引脚映射是"当时导出过的"，symbol 换脚后旧映射不再可信（与 SK 同一条，ADR-026）。
 
 > v0.6 的"画布 deck"补上了另一条路：读 `sch connectivity` 与器件 Value，
 > 生成"画布上实际是什么"的 SPICE 网表，再与模型 deck 做结构同构核对。

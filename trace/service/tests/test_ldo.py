@@ -331,10 +331,12 @@ class TestLdoAnalyze(unittest.TestCase):
     def test_binds_real_cap_and_bias(self):
         result, parts = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,
                                     cout_part="C15850")
-        self.assertEqual({p["role"] for p in parts}, {"U", "C"})
+        # v0.15 起 COUT 有独立角色（CIN/COUT/CBYP 要分开落图），不再叫 "C"
+        self.assertEqual({p["role"] for p in parts}, {"U", "COUT"})
         self.assertAlmostEqual(result["cout_eff_uf"], 6.9546, delta=1e-3)
         self.assertEqual(result["stability"], "pass")
-        self.assertEqual(len(result["margins"]), 5)
+        # 5 条原有 + 1 条输入电容耐压（未绑定 → info）
+        self.assertEqual(len(result["margins"]), 6)
 
     def test_esr_frequency_assumption_is_recorded(self):
         result, _ = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,
@@ -406,16 +408,17 @@ class TestLdoCli(unittest.TestCase):
                 ["solve", "--topo", "ldo_stability", "--part", "C2867572",
                  "--vin", "5", "--iout", "0.5", "--ta", "25", "--temp", "50"]))
 
-    def test_simulate_and_layout_are_refused(self):
+    def test_simulate_refused_and_layout_demands_bindings(self):
         rc, out = self._run(["simulate", "--topo", "ldo_stability",
                              "--part", "C2867572", "--vin", "5",
                              "--iout", "0.5", "--ta", "25"])
         self.assertEqual(rc, 2)
+        # 落图不再"不支持"，而是要求先绑 CIN（判据的输入 ≠ 设计的输入）
         rc, out = self._run(["layout", "--topo", "ldo_stability",
                              "--part", "C2867572", "--vin", "5",
                              "--iout", "0.5", "--ta", "25", "--page", "P"])
         self.assertEqual(rc, 2)
-        self.assertIn("落图暂不支持", out)
+        self.assertIn("--cin-part", out)
 
     def test_params_esr(self):
         rc, out = self._run(["params", "esr", "C15850", "--freq", "100k"])

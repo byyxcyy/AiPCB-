@@ -101,8 +101,12 @@ def _hz(v: float) -> str:
 
 
 def _rated_voltage(rec) -> float | None:
+    """参数表记录或它的 provenance 字典都可以（两者都带 conditions）。"""
+    cond = getattr(rec, "conditions", None)
+    if cond is None and isinstance(rec, dict):
+        cond = rec.get("conditions")
     import re
-    text = str((getattr(rec, "conditions", None) or {}).get("voltage_rating") or "")
+    text = str((cond or {}).get("voltage_rating") or "")
     m = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)", text)
     return float(m.group(1)) if m else None
 
@@ -527,7 +531,7 @@ def for_ldo(result: dict, mc: dict | None, parts: list[dict],
     if not window:
         out.append(_mk(
             "esr", "ESR 窗口", "稳定性", actual=None, limit=1.0, direction="min",
-            unit="×", display="手册未给 ESR 窗口", limit_display="—",
+            unit="×", display="手册未给 ESR 窗口（不可评估）", limit_display="—",
             warn_frac=0.2, kind="info", margin_frac=1.0,
             why="没有窗口就没有可比对的边界；不借用别家/别封装的数字",
             source="ldos.json stability_note"))
@@ -561,6 +565,42 @@ def for_ldo(result: dict, mc: dict | None, parts: list[dict],
                     f"取 {result.get('esr_freq_hz', 0)/1e3:.4g}kHz 处 ESR"),
             details={"esr_ohm": esr, "hi_ohm": hi,
                      "freq_hz": result.get("esr_freq_hz")}))
+
+    # 5) 输入电容耐压：只落图/降额，判据里没有它。
+    #    归到"降额"而不是"稳定性"：它不改变稳定性结论，但少了输入滤波，
+    #    图就是 10 §4 记的那种失败模式（判据的输入 ≠ 设计的输入）。
+    cin = _bound(parts, "CIN")
+    if cin is None:
+        out.append(_mk(
+            "cin", "输入电容耐压", "降额", actual=None, limit=DERATING_FACTOR,
+            direction="min", unit="×", display="未绑定输入电容",
+            limit_display=f"额定 ≥ {DERATING_FACTOR:g}× Vin", warn_frac=0.2,
+            kind="info", margin_frac=1.0,
+            why="CIN 只落图、不进稳定性判据；没有它这张图缺输入滤波",
+            source="设计网表 --cin-part（落图必填）"))
+    else:
+        rated = _rated_voltage(cin)
+        vin = float(result["vin_v"])
+        if rated is None:
+            out.append(_mk(
+                "cin", "输入电容耐压", "降额", actual=None,
+                limit=DERATING_FACTOR, direction="min", unit="×",
+                display="额定电压未知", limit_display=f"≥ {DERATING_FACTOR:g}× Vin",
+                warn_frac=0.2, kind="info", margin_frac=0.0,
+                why="没有额定电压就无法判断降额",
+                source="参数表 conditions.voltage_rating"))
+        else:
+            ratio = rated / (DERATING_FACTOR * vin)
+            out.append(_mk(
+                "cin", "输入电容耐压", "降额", actual=ratio, limit=1.0,
+                direction="min", unit="×",
+                display=f"{rated:g}V / ({DERATING_FACTOR:g}×{vin:g}V) = {ratio:.2f}×",
+                limit_display=f"≥ 1×（即额定 ≥ {DERATING_FACTOR:g}× Vin）",
+                warn_frac=0.2, kind="experience",
+                why="输入电容承受的直流偏压是 Vin（LDO 输入侧不降额）；"
+                    "50% 降额是工程规则，不是厂商判据",
+                source="工程经验：Vrated ≥ 2×Vin（与 rc_lpf 的耐压降额同一口径）",
+                details={"rated_v": rated, "vin_v": vin}))
 
     return _rank(out)
 

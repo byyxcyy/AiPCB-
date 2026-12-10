@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import (__version__, canvas, design, netlist, playbook, reconcile,
                report, simulate, spice, units, xcheck)
-from .chips import ChipError, ChipTable
+from .chips import ChipError, ChipTable, LdoTable
 from .params import DATA_ROOT, ParamError, ParamTable, parse_tolerance
 from .topologies import REGISTRY, get as get_topology
 from .units import UnitError, parse
@@ -367,6 +367,12 @@ def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
     if args.topo != "sallen_key" and (
             getattr(args, "c1_part", None) or getattr(args, "c2_part", None)):
         raise ParamError("--c1-part/--c2-part 只对 sallen_key 有意义")
+    # CIN/CBYP 是 LDO 落图用的两颗（只落图、不进判据）；别的拓扑没有输入/旁路角色
+    cin_part = getattr(args, "cin_part", None)
+    cbyp_part = getattr(args, "cbyp_part", None)
+    if args.topo != "ldo_stability" and (cin_part or cbyp_part):
+        raise ParamError("--cin-part/--cbyp-part 只对 ldo_stability 有意义"
+                         "（输入滤波/旁路电容是 LDO 落图的角色）")
     # 偏压乘子必须在求解**前**乘到容值上：否则 R 是按标称 C 选的，
     # 偏压一乘 fc 就跑掉（例如 10µF 在 5V 只剩 2.83µF，R 会小 3.5 倍）。
     bias = None
@@ -500,6 +506,7 @@ def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
         result, parts = ldo_mod.analyze(
             part=args.part, vin=parse(args.vin), iout=parse(args.iout),
             ta=parse(args.ta), cout_part=args.cout_part,
+            cin_part=cin_part, cbyp_part=cbyp_part,
             esr_freq_hz=freq,
             esr_freq_explicit=bool(getattr(args, "esr_freq", None)))
         return result, parts
@@ -1017,7 +1024,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 _REF_PREFIX = {"R": "R", "C": "C", "R1": "R", "R2": "R", "C1": "C", "C2": "C",
-               "U": "U"}
+               "CIN": "C", "COUT": "C", "CBYP": "C", "U": "U"}
 
 
 def _alloc_refs(roles: list[str], used: set[str]) -> tuple[dict[str, str], list[str]]:
@@ -1107,8 +1114,34 @@ def _build_design(topo: str, result: dict, parts: list[dict]) -> design.Design:
         return design.sallen_key_design(
             result, refs=refs, part_meta=_part_meta(parts),
             opamp=opamp, notes=notes)
+    if topo == "ldo_stability":
+        if not result.get("cin_part"):
+            raise design.DesignError(
+                "LDO 落图要求输入电容 --cin-part <LCSC>：稳定性判据只看输出端，"
+                "但一张没有输入滤波的 LDO 图就是 10 §4 记的失败模式——"
+                "判据的输入 ≠ 设计的输入（v0.15 §10 拍板 1）")
+        if result.get("cout_uf") is None:
+            raise design.DesignError(
+                "LDO 落图要求输出电容 --cout-part <LCSC>：没有它就没有稳定性判定的对象")
+        chip = result.get("part") or {}
+        # 库身份是引脚归属的前提：器件库换了版本，symbol 可能换脚，
+        # 而芯片库里的映射是"当时导出过的"。不一致就停（与 SK 同一条，ADR-026）。
+        dev = canvas.resolve_devices([chip["lcsc"]])[chip["lcsc"]]
+        if (dev.get("uuid") != chip.get("uuid")
+                or dev.get("libraryUuid") != chip.get("libraryUuid")):
+            raise design.DesignError(
+                f"芯片库 {chip['lcsc']} 的库身份与当前器件库不一致"
+                f"（库 {chip.get('libraryUuid')}/{chip.get('uuid')} vs "
+                f"当前 {dev.get('libraryUuid')}/{dev.get('uuid')}）："
+                "symbol 可能已换脚，先重跑 tools/symbol_pins.py 核对再落图")
+        roles = ["U", "CIN", "COUT"]
+        if result.get("cbyp_part"):
+            roles.append("CBYP")
+        refs, notes = _alloc_refs(roles, used)
+        meta = _part_meta([p for p in parts if p.get("role") != "U"])
+        return design.ldo_design(result, refs=refs, part_meta=meta, notes=notes)
     raise design.DesignError(
-        f"落图还不支持拓扑 {topo}（当前：rc_lpf / divider / sallen_key）")
+        f"落图还不支持拓扑 {topo}（当前：rc_lpf / divider / sallen_key / ldo_stability）")
 
 
 def _assert_page_empty(page_uuid: str, label: str) -> None:
@@ -1348,12 +1381,13 @@ def _do_reconcile(d: design.Design, page_uuid: str) -> dict:
 
 
 def _print_plan(d: design.Design, page_uuid: str, pb: dict, deck_problems: list[str],
-                design_problems: list[str], plan_path: str, pb_path: str) -> None:
+                design_problems: list[str], plan_path: str, pb_path: str,
+                deck_note: str | None = None) -> None:
     print(f"拓扑: {d.topology}  页面: {page_uuid}")
     print(f"设计网表: {len(d.parts)} 器件 / {len(d.nets)} 网络 / "
           f"{len(d.externals)} 个板外边界")
     for p in d.parts:
-        print(f"  {p.ref:4} {p.role:3} {p.display:8} {p.lcsc}  "
+        print(f"  {p.ref:4} {p.role:4} {p.display:8} {p.lcsc}  "
               f"{p.mpn}  lib={p.lib_uuid} dev={p.device_uuid}")
     for n in d.nets:
         print(f"  网络 {n.name:4} {design.NET_KIND_LABEL[n.kind]:6} {' '.join(n.pins)}")
@@ -1361,7 +1395,10 @@ def _print_plan(d: design.Design, page_uuid: str, pb: dict, deck_problems: list[
         print("  板外（进 deck，不落图）: "
               + "、".join(f"{e.role}={e.display}" for e in d.externals))
     ok = not deck_problems and not design_problems
-    print(f"deck 交叉核对: {'一致（要落的与仿的是同一组数）' if ok else '✗ 不一致'}")
+    label = deck_note or "deck 交叉核对"
+    verdict = ("一致（要落的与算的是同一组数、同一套引脚）" if deck_note
+               else "一致（要落的与仿的是同一组数）")
+    print(f"{label}: {verdict if ok else '✗ 不一致'}")
     for line in deck_problems + design_problems:
         print(f"  ✗ {line}")
     s = playbook.summary(pb)
@@ -1433,6 +1470,14 @@ def _params_from_plan(plan: dict) -> list[dict]:
                 prov = {"role": role, "lcsc": lcsc, "mpn": p.get("mpn"),
                         "value": p.get("display"),
                         "source": "芯片库缺该条目（计划里的历史料？）"}
+        elif p.get("kind") == "ldo":
+            # LDO 的 U 同样不在参数表里：来源是芯片库条目（压差/热阻/窗口 + 引脚表）
+            try:
+                prov = LdoTable().require(lcsc).provenance(role or "U")
+            except ChipError:
+                prov = {"role": role, "lcsc": lcsc, "mpn": p.get("mpn"),
+                        "value": p.get("display"),
+                        "source": "LDO 芯片库缺该条目（计划里的历史料？）"}
         else:
             rec = table.get(lcsc) if lcsc else None
             prov = (rec.provenance(role) if rec else
@@ -1450,10 +1495,14 @@ def cmd_layout(args: argparse.Namespace) -> int:
             print("  " + e)
         return 2
     if args.topo == "ldo_stability":
-        print("✗ LDO 落图暂不支持：需要 3 脚符号、引脚映射与库身份回读"
-              "（当前 ldos.json 只记了 deviceUuid，symbolUuid 为空）；"
-              "本版只做求解/判定（下一站做落图）", file=sys.stderr)
-        return 2
+        # LDO 落图的两个前提：CIN 必填（判据的输入 ≠ 设计的输入），COUT 是判定对象。
+        if not result.get("cin_part"):
+            raise design.DesignError(
+                "LDO 落图要求输入电容 --cin-part <LCSC>（只落图 + 耐压降额，"
+                "不进稳定性判据）：没有输入滤波的 LDO 图是 10 §4 记的失败模式")
+        if result.get("cout_uf") is None:
+            raise design.DesignError(
+                "LDO 落图要求输出电容 --cout-part <LCSC>：没有它就没有稳定性判定的对象")
     if args.topo == "sallen_key":
         bound = {p["role"] for p in parts}
         missing = [f"--{r.lower()}-part" for r in ("R1", "R2", "C1", "C2")
@@ -1474,16 +1523,41 @@ def cmd_layout(args: argparse.Namespace) -> int:
              for p in parts]
     if result.get("opamp_part"):
         parts.append({**result["opamp_part"], "ref": ref_by_role.get("U")})
-    deck, deck_problems = _deck_cross_check(args.topo, result)
-    design_problems = d.assert_deck_matches(deck.values, deck.meta)
+    if args.topo == "ldo_stability":
+        # 无 deck：LDO 的判定是直流工作点 + 手册窗口，没有可扫的传递函数。
+        # 同源核对换成「值 + 引脚映射」，证明不了的部分（没有 AC 网表）写进报告，
+        # 而不是把这一节删掉让它看起来都过了（ADR-031）。
+        deck = None
+        deck_problems = []
+        deck_note = "同源核对（值 + 引脚映射；本拓扑无 deck）"
+        design_problems = d.assert_values_match(result, chip=result.get("part"))
+    else:
+        deck, deck_problems = _deck_cross_check(args.topo, result)
+        deck_note = None
+        design_problems = d.assert_deck_matches(deck.values, deck.meta)
 
     outdir = Path(args.out or "out") / "layout" / (args.report or args.topo)
     outdir.mkdir(parents=True, exist_ok=True)
     pb_path = str(outdir / "playbook.json")
     plan_path = str(outdir / "plan.json")
-    # deck 与落图一起留档：报告可查"仿的是哪份网表"
-    deck_path = outdir / "deck.cir"
-    deck_path.write_text(deck.text, encoding="utf-8")
+    # deck 与落图一起留档：报告可查"仿的是哪份网表"（LDO 没有网表，不写空文件）
+    deck_block = None
+    if deck is not None:
+        deck_path = outdir / "deck.cir"
+        deck_path.write_text(deck.text, encoding="utf-8")
+        deck_block = {
+            "path": str(deck_path),
+            "values": deck.values,
+            "assertions": deck_problems,
+            "design_assertions": design_problems,
+        }
+    else:
+        deck_block = {
+            "path": None, "values": {},
+            "assertions": deck_problems,
+            "design_assertions": design_problems,
+            "method": "values+pins（LDO 无 AC/瞬态网表，不做 deck 对拍）",
+        }
     pb = playbook.build(d, page_uuid,
                         origin=_origin(args.origin), dx=args.dx)
     playbook.write(pb, pb_path)
@@ -1493,18 +1567,14 @@ def cmd_layout(args: argparse.Namespace) -> int:
         "result": result,
         "design": d.to_dict(),
         "playbook": pb_path,
-        "deck": {
-            "path": str(deck_path),
-            "values": deck.values,
-            "assertions": deck_problems,
-            "design_assertions": design_problems,
-        },
+        "deck": deck_block,
     }
     Path(plan_path).write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
 
     if not args.json:
-        _print_plan(d, page_uuid, pb, deck_problems, design_problems, plan_path, pb_path)
+        _print_plan(d, page_uuid, pb, deck_problems, design_problems, plan_path,
+                    pb_path, deck_note)
         if result.get("C_nominal") is not None:
             print(f"  偏压后 C = {result['C_eff_human']}（标称 {result['C_nominal_human']}；"
                   "deck 用有效值，画布仍放标称料）")
@@ -1840,6 +1910,10 @@ def build_parser() -> argparse.ArgumentParser:
                        help="LDO 的 LCSC 料号（芯片库 ldos.json：压差/热阻/ESR 窗口）")
         s.add_argument("--cout-part", default=None,
                        help="输出电容的 LCSC 料号（参数表：容值 + ESR 曲线 + 偏压降容）")
+        s.add_argument("--cin-part", default=None,
+                       help="输入电容的 LCSC 料号：只落图 + 耐压降额余量（layout 时必填）")
+        s.add_argument("--cbyp-part", default=None,
+                       help="旁路电容（100nF）的 LCSC 料号：只落图，不进模型")
         s.add_argument("--iout", default=None, help="负载电流（A），如 0.5 / 500m")
         s.add_argument("--ta", default=None, help="环境温度（℃）")
         s.add_argument("--esr-freq", default=None,
@@ -1925,8 +1999,9 @@ def build_parser() -> argparse.ArgumentParser:
     pn.add_argument("--serve", action="store_true", help="顺带起服务（前台阻塞）")
     pn.add_argument("--bench", action="store_true", help="跑一次 solve+simulate 延迟实测")
     pn.add_argument("--topo", default="rc_lpf",
-                    choices=["rc_lpf", "divider", "sallen_key"],
-                    help="面板覆盖 rc_lpf / divider / sallen_key（默认 rc_lpf）")
+                    choices=["rc_lpf", "divider", "sallen_key", "ldo_stability"],
+                    help="面板覆盖 rc_lpf / divider / sallen_key / ldo_stability"
+                         "（默认 rc_lpf）")
     pn.add_argument("--json", action="store_true")
     pn.set_defaults(func=cmd_panel)
 

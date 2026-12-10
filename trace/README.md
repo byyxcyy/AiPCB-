@@ -12,7 +12,7 @@
 `./bin/eda-design` 保留了一个 shim（打印提示后转给 `./bin/trace`，v1.0 移除）。
 扩展 uuid 不变，所以升级是替换同一个菜单项。
 
-## 现在的形态（v0.14，可跑）
+## 现在的形态（v0.15，可跑）
 
 ```
 trace/
@@ -53,7 +53,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（315 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（365 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -93,6 +93,13 @@ bin/trace solve --topo ldo_stability --part C2891839 --vin 5 --iout 0.2 --ta 25 
   --cout-part C15850          # AMS1117：该厂商手册无 ESR 章节 → 稳定性不可评估
 bin/trace params esr C15850 --freq 100k      # 6.407mΩ（300 点曲线，双源一致）
 python3 tools/fetch_esr.py --verify          # 重取 ESR 并比指纹，漂移即非零退出
+# LDO 落图（v0.15）：4 器件 / 3 网络 / 13 引脚；本拓扑没有 deck，
+# 同源核对是「值 + 引脚映射」；CIN 落图必填、CBYP 可选（都不进稳定性判据）
+bin/trace layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 \
+  --cout-part C15850 --cin-part C15849 --cbyp-part C1525 \
+  --page <空页> --apply --report ldo_s6
+bin/trace reconcile --plan out/layout/ldo_s6/plan.json
+bin/trace panel --topo ldo_stability  # 第四栏：ESR(f) + 窗口 + Tj/压差刻度
 
 # 参数表：列表 / 单条溯源 / 覆盖率审计 / 偏压保持率
 bin/trace params list --unknown
@@ -122,7 +129,7 @@ curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
 # 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
-bin/trace eext                        # dist/trace-panel-0.14.0.eext + sha256
+bin/trace eext                        # dist/trace-panel-0.15.0.eext + sha256
 ./tools/make_release.sh               # 构建并复制到 releases/（含 SHA256SUMS）
 #   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
 #   之后：高级 → trace → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
@@ -193,6 +200,11 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 | LDO ESR 超出手册窗口 | `infeasible`（低 ESR 与高 ESR 各有一种失效机理） |
 | LDO 手册没有 ESR 窗口 / ESR 曲线不覆盖判定频点 | 标"不可评估"，不当作通过（ADR-030） |
 | LDO 在 10k–10M 内 ESR 越过窗口 | `warn`：手册未给测试频率，结论取决于 `--esr-freq` |
+| LDO 落图缺 `--cin-part` | 报错，不落图：判据的输入 ≠ 设计的输入（ADR-031） |
+| LDO 输入电容耐压 < 2×Vin | `warn`（`experience`）：CIN 只落图，容值不判 |
+| LDO 无 deck 却做网表同源核对 | `assert_deck_matches` 抛错；改用 `assert_values_match`（值 + 引脚映射） |
+| LDO 的 `U` 引脚集合/型号与芯片库不符 | 拒绝落图；漏 EP 在画布上只表现为悬空脚，必须加载期就拦 |
+| LDO 库身份（deviceUuid）与芯片库不一致 | 拒绝落图：symbol 可能已换脚（与 SK 同一条，ADR-026） |
 
 ## LDO 稳定性怎么判（v0.14）
 
@@ -203,8 +215,14 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
   而窗口下限是 2mΩ——频点会改变结论。
 - **没有窗口就不可评估**：AMS1117（永裕泰）手册没有 ESR 章节，判"不可评估"并写明原因；
   不借用别家/别封装的"0.1–0.5Ω"。
-- **还没有落图/面板**：`ldos.json` 的 `symbolUuid` 为空（库记录无符号），
-  3 脚网络与引脚映射没回读；`layout`/`deck` 对 LDO 明确拒绝。
+- **落图与面板（v0.15）**：4 器件 / 3 网络 / 13 引脚，网络由芯片库的
+  `pins + requiredStraps + defaultStraps` 生成；真实画布 `LDO_S6` 上 8 条判据全过
+  （`pin_net 13/13`）。**没有 deck**：`xcheck`/`deck` 继续明确拒绝，
+  同源核对换成 `assert_values_match`（COUT/CIN/CBYP 的数值 + U 的型号/脚数/vout）。
+  面板第四栏画 ESR(f)（80 点降采样）+ 手册窗口带 + 判定频点 + Tj/压差刻度，
+  `sweep/mc` 显式 `null`、SPICE 按钮禁用。
+- **成熟度仍是 `analytic`**：落图/对账/面板都做了，但 `simulated`/`golden` 都要求
+  SPICE 对拍，LDO 没有网表——不借这两级的名（ADR-032）。
 
 ## 与 EDA 的接线（v0.6：两条 deck 路径）
 
@@ -251,15 +269,15 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 
 | 边界 | 现状 |
 |---|---|
-| 拓扑 | `rc_lpf`、`divider`、`sallen_key` 三套（SK 已落图/对账）；SK 只做单位增益，非线性/开关（二极管、MOS、LDO）未接 |
+| 拓扑 | `rc_lpf`、`divider`、`sallen_key`、`ldo_stability` 四套（都已落图/对账；LDO 无 deck）；SK 只做单位增益，非线性/开关（二极管、MOS）未接 |
 | 画布 deck | 只支持两脚无源件（R/C/L），芯片需子电路模型 |
 | 偏压曲线 | 11 只电容 10 只入库；C14663（YAGEO）无结构化源，保持"未评估" |
 | 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
-| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key；不监听画布事件；分压无 MC/容差带 |
-| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.13 后要重新导入 .eext |
-| 版本 | `__version__ = 0.13.0`；扩展与服务必须同版才能开窗 |
+| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key / ldo_stability；不监听画布事件；分压无 MC/容差带；LDO 无 SPICE 按钮 |
+| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.15 后要重新导入 .eext |
+| 版本 | `__version__ = 0.15.0`；扩展与服务必须同版才能开窗 |
 
 ## 路线
 
@@ -288,6 +306,11 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
   `/api/catalog` 同时给芯片库；`.eext` 23010 字节；270 个测试通过
 - [x] v0.13 更名 Trace（扩展/CLI/服务/包名统一；uuid 不变）、
   `releases/` 随仓库发布 `.eext` + SHA256SUMS、`bin/eda-design` 兼容 shim；274 个测试通过
+- [x] v0.14 LDO 稳定性第一站：压差 / 结温 / 有效容值 / ESR 窗口（只判手册窗口，ADR-030）；
+  ESR(f) 曲线 10/11（厂商 `|Z|_R` 的 R 曲线，双源 + 指纹）；LDO 芯片库 2 条；315 个测试通过
+- [x] v0.15 LDO 落图与面板：引脚表全归属（`ldos.json` v2 + 7 条校验 + `symbol_pins.py`）、
+  设计网表（4 器件 / 3 网络 / 13 引脚）、真实画布 8 条判据全过（`pin_net 13/13`）、
+  无 deck 改「值 + 引脚映射」同源、第四栏（ESR(f) + 窗口 + 工作点）、`.eext` 0.15.0；365 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）

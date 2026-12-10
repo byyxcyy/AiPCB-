@@ -62,7 +62,10 @@ class Part:
     lib_uuid: str | None = None      # device library uuid（sch place --lib）
     device_uuid: str | None = None   # device uuid（sch place --uuid）
     # deck 里的模型：value=按数值落进网表；ideal_vcvs=理想运放（增益 model_param），
-    # 没有"元件值"可比，必须由 deck.meta 显式声明同一个模型（ADR-024/026）
+    # 没有"元件值"可比，必须由 deck.meta 显式声明同一个模型（ADR-024/026）；
+    # ldo=**没有 deck 表示**（LDO 无 AC/瞬态网表），model_param 存器件输出电压
+    # （身份字段：落图前要核对"落的是 3.3V 档还是 5V 档"），同源核对走
+    # ``assert_values_match`` 而不是 ``assert_deck_matches``（ADR-031）。
     model: str = "value"
     model_param: float | None = None
 
@@ -184,6 +187,11 @@ class Design:
         返回问题列表（空 = 一致的数值来源）。
         """
         deck_meta = deck_meta or {}
+        for p in self.parts:
+            if p.model == "ldo":
+                raise DesignError(
+                    f"{p.ref}（{p.mpn}）的模型是 ldo：本拓扑没有 AC/瞬态网表，"
+                    "deck 同源核对不适用。改用 assert_values_match（值 + 引脚映射同源）")
         want: dict[str, float] = {}
         problems: list[str] = []
         for p in self.parts:
@@ -226,6 +234,91 @@ class Design:
                 f"无法落图：{detail}。落图要求器件绑定真实料号（--r-part/--c-part），"
                 "否则画布上没有可放置的符号；不能用相似器件顶替")
         return self.parts
+
+    def assert_values_match(self, result: dict, *, table=None,
+                            chip=None) -> list[str]:
+        """无 deck 拓扑的同源核对：值 + 引脚映射，而不是网表对拍。
+
+        LDO 没有 AC/瞬态网表，``assert_deck_matches`` 无从谈起；但「要落的 ≡ 算的」
+        这条要求不变，只是证明对象换成三组：
+
+        - ``COUT`` 的数值 == 判定用的那颗（``result['cout_uf']``）；
+        - ``CIN`` / ``CBYP`` 的数值 == **参数表当前记录**（防手改设计网表）；
+        - ``U`` 的 MPN / 脚数 / 引脚集合 == 芯片库条目；Vout == 判定的那颗。
+
+        返回问题列表（空 = 一致）。缺表/缺条目按错误处理——**unknown ≠ 一致**。
+        """
+        from .params import ParamError, ParamTable
+
+        problems: list[str] = []
+        table = table if table is not None else ParamTable()
+        parts = {p.role: p for p in self.parts}
+
+        # 1) 输出电容：必须就是判定用的那一颗
+        cout = parts.get("COUT")
+        if cout is None:
+            problems.append("设计网表缺少 COUT：没有输出电容就没有稳定性判定的对象")
+        else:
+            want = result.get("cout_uf")
+            if want is None:
+                problems.append("求解结果没有 cout_uf：判定的那颗与落的那颗无法对齐")
+            elif abs(cout.value - float(want) * 1e-6) > 1e-12 * max(cout.value, 1e-30):
+                problems.append(
+                    f"COUT 数值 {cout.value!r} 与判定用的 {float(want) * 1e-6!r} 不同源")
+
+        # 2) CIN / CBYP：与参数表**当前**记录比（计划里的旧值会被抓出来）
+        for role in ("CIN", "CBYP"):
+            p = parts.get(role)
+            if p is None:
+                if role == "CIN":
+                    problems.append(
+                        "设计网表缺少 CIN：输入滤波电容是落图必填"
+                        "（判据的输入 ≠ 设计的输入，v0.15 §10 拍板 1）")
+                continue
+            rec = table.get(p.lcsc or "")
+            if rec is None:
+                problems.append(f"{role} 的料号 {p.lcsc} 不在参数表里：无法核对数值")
+                continue
+            try:
+                want = rec.numeric_value()
+            except ParamError as exc:
+                problems.append(f"{role}（{p.lcsc}）无法取数值：{exc}")
+                continue
+            if abs(p.value - want) > 1e-12 * max(want, 1e-30):
+                problems.append(
+                    f"{role} 数值 {p.value!r} 与参数表 {p.lcsc}={want!r} 不一致"
+                    "（设计网表被手改过？）")
+
+        # 3) LDO 芯片：型号、脚数、引脚集合、输出电压都必须指向同一颗
+        u = parts.get("U")
+        if u is None:
+            problems.append("设计网表缺少 U（LDO 芯片本体）")
+        else:
+            if not u.mpn:
+                problems.append("U 没有 MPN：画布上无法按型号核对身份")
+            if chip is not None:
+                chip_mpn = getattr(chip, "mpn", None)
+                if chip_mpn is None and isinstance(chip, dict):
+                    chip_mpn = chip.get("mpn")
+                if u.mpn != chip_mpn:
+                    problems.append(
+                        f"U 的 MPN {u.mpn!r} 与芯片库 {chip_mpn!r} 不同源")
+                nums = (chip.all_pin_numbers() if hasattr(chip, "all_pin_numbers")
+                        else tuple(n for v in (chip.get("pins") or {}).values()
+                                   for n in (v if isinstance(v, (list, tuple)) else [v])))
+                want_pins = {str(n) for n in nums}
+                if set(u.pins) != want_pins:
+                    problems.append(
+                        f"U 的引脚集合 {sorted(u.pins)} 与芯片库 {sorted(want_pins)} 不一致："
+                        "漏一个脚在画布上就是悬空，verify 只报 floatingPins=1")
+            want_vout = result.get("vout_v")
+            if want_vout is None:
+                problems.append("求解结果没有 vout_v：无法核对落的是哪一档输出电压")
+            elif u.model_param is not None and abs(
+                    float(u.model_param) - float(want_vout)) > 1e-9:
+                problems.append(
+                    f"U 的 vout {u.model_param!r}V 与判定用的 {want_vout!r}V 不同源")
+        return problems
 
 
 # --------------------------------------------------------------------------
@@ -455,3 +548,157 @@ def sallen_key_design(result: dict, *,
         "画布上运放的 Value 是 `={Manufacturer Part}`（不是数值），"
         "对账按 MPN 比对；四颗无源件按参数表 Value 比对")
     return Design("sallen_key", parts, externals, nets, out_notes)
+
+
+# LDO 的「角色 → 网络」：固定角色先定三条电源轨，其余由芯片库的 straps 决定。
+# straps 归芯片库（手册要求 SNS→VOUT、EP→GND；设计默认 EN→VIN），
+# 不在这一层写死——换成第 3 颗 LDO 只改 JSON（ADR-031）。
+LDO_BASE_NET = {"vin": "VIN", "vout": "VOUT", "gnd": "GND"}
+
+# 网络 → 类型：LDO 的三条网络都是电源轨/地，画成端口符号语义不对
+LDO_NET_KIND = {"VIN": "power", "VOUT": "power", "GND": "ground"}
+
+
+def ldo_design(result: dict, *,
+               refs: dict[str, str] | None = None,
+               part_meta: dict[str, dict] | None = None,
+               notes: list[str] | None = None) -> Design:
+    """LDO 稳压 → 设计网表（4 器件 / 3 网络 / 引脚全归属）。
+
+    模型（与 ``topologies/ldo_stability.py`` 的判据对应）::
+
+        VIN ──┬── U.IN ── U.EN(默认绑 VIN) ──┬── CIN → GND
+              │                              │
+              └── CIN.1                      └── (CBYP 可选，与 COUT 并联)
+        VOUT ─┬── U.OUT ── U.SNS(手册要求) ──┬── COUT → GND
+              │                              └── CBYP → GND
+        GND ── U.GND(可多脚) ── U.EP(散热焊盘) ── CIN.2 / COUT.2 / CBYP.2
+
+    与 SK 的关键差别：**没有 deck**。LDO 的判定是直流工作点 + 手册窗口，
+    没有可扫的传递函数，所以 ``Part.model="ldo"``，
+    ``assert_deck_matches`` 对它抛错，同源核对走 ``assert_values_match``。
+
+    引脚归属来自芯片库（``result["part"]["pins"]``）：符号上的每个脚都必须
+    落到一条网络上，漏一个（EP 或第二个 GND）就是画布上的悬空脚。
+    网络由「固定角色 + requiredStraps + defaultStraps」生成，不写死脚号——
+    TLV767 是 7 脚、AMS1117 是 4 脚，同一段代码自动生成不同的网络表。
+    """
+    refs = refs or {}
+    part_meta = part_meta or {}
+    chip = result.get("part") or {}
+    if not chip:
+        raise DesignError(
+            "LDO 落图需要芯片库条目（--part <LCSC>）：没有引脚归属与库身份，"
+            "画不出 7 脚/4 脚符号，也不能按封装猜")
+
+    pins = {role: [str(n) for n in nums]
+            for role, nums in (chip.get("pins") or {}).items()}
+    count = int(chip.get("pinCount") or 0)
+    if not pins:
+        raise DesignError(f"{chip.get('mpn')} 的芯片库条目没有 pins：无法生成网络表")
+    covered = {n for nums in pins.values() for n in nums}
+    if count and len(covered) != count:
+        raise DesignError(
+            f"{chip.get('mpn')} 的 pinCount={count}，但引脚归属只覆盖 "
+            f"{len(covered)} 个脚：漏了 EP / 第二个地脚，画布上会悬空")
+
+    # 角色 → 网络：先固定 vin/vout/gnd，再按 straps 把 en/sns/ep 接到目标网络。
+    role_net: dict[str, str] = {}
+    for role, net in LDO_BASE_NET.items():
+        if pins.get(role):
+            role_net[role] = net
+    for key in ("requiredStraps", "defaultStraps"):
+        for src, dst in (chip.get(key) or {}).items():
+            if src not in pins:
+                raise DesignError(f"{chip.get('mpn')} 的 strap {src}→{dst}：源脚不存在")
+            if dst not in role_net:
+                raise DesignError(
+                    f"{chip.get('mpn')} 的 strap {src}→{dst}：目标角色没有网络"
+                    f"（{dst} 不在 {sorted(role_net)}）")
+            role_net[src] = role_net[dst]
+
+    unassigned = [r for r in pins if r not in role_net]
+    if unassigned:
+        raise DesignError(
+            f"{chip.get('mpn')} 的引脚角色 {unassigned} 没有网络归属："
+            "每个脚都必须落到一条网络上（ADR-031）")
+
+    # 每颗无源件的两个脚落在哪两条网络上（CIN 输入侧、COUT/CBYP 输出侧）
+    caps = [("CIN", "VIN"), ("COUT", "VOUT"), ("CBYP", "VOUT")]
+    needed = ["U"]
+    for role, _top in caps:
+        if role == "CIN" and not result.get("cin_part"):
+            # 只给 COUT 是合法的求解输入（判稳定性），落图才要求 CIN：
+            # 这里不造一颗没有数值来源的 CIN，留给 assert_values_match 报"缺少 CIN"。
+            continue
+        if role == "CBYP" and not result.get("cbyp_part"):
+            continue
+        needed.append(role)
+
+    def _cap_part(role: str) -> Part:
+        ref = refs.get(role)
+        if not ref:
+            raise DesignError(
+                f"{role} 没有分配位号：落图前必须先读项目已用位号再分配（ADR-027），"
+                "不能拿 '?' 占位")
+        ref = ref
+        meta = part_meta.get(role) or {}
+        # COUT 的数值来自判定结果（cout_uf，单位 µF）；CIN/CBYP 来自参数表记录
+        if role == "COUT":
+            info = {}
+            uf = float(result["cout_uf"])
+        else:
+            info = result.get("cin_part" if role == "CIN" else "cbyp_part") or {}
+            uf = float(info["value_uf"])
+        return Part(ref=ref, role=role, kind="capacitor", value=uf * 1e-6,
+                    display=meta.get("value") or info.get("value") or f"{uf:g}µF",
+                    pins=_pin_names(2),
+                    lcsc=meta.get("lcsc") or info.get("lcsc"),
+                    mpn=meta.get("mpn") or info.get("mpn"),
+                    lib_uuid=meta.get("libraryUuid"),
+                    device_uuid=meta.get("uuid"))
+
+    if result.get("cout_uf") is None:
+        raise DesignError(
+            "LDO 落图需要输出电容（--cout-part）：没有它就判不了稳定性，"
+            "也没有可落的 COUT")
+
+    parts = [Part(ref=refs.get("U", "U1"), role="U", kind="ldo", value=0.0,
+                  display=chip.get("mpn") or chip.get("lcsc") or "LDO",
+                  pins=tuple(sorted(covered, key=lambda s: int(s) if s.isdigit() else 10**9)),
+                  lcsc=chip.get("lcsc"), mpn=chip.get("mpn"),
+                  lib_uuid=chip.get("libraryUuid"),
+                  device_uuid=chip.get("uuid"),
+                  model="ldo", model_param=float(chip.get("vout_v") or 0.0) or None)]
+    for role in needed[1:]:
+        parts.append(_cap_part(role))
+
+    # 网络：先把芯片引脚按角色放进去，再挂无源件
+    members: dict[str, list[str]] = {net: [] for net in role_net.values()}
+    for role, nums in pins.items():
+        net = role_net[role]
+        members[net].extend(f"{parts[0].ref}.{n}" for n in nums)
+    for role, top in caps:
+        p = next((x for x in parts if x.role == role), None)
+        if p is None:
+            continue
+        members[top].append(f"{p.ref}.1")
+        members["GND"].append(f"{p.ref}.2")
+
+    nets = [Net(name, LDO_NET_KIND[name], tuple(members[name]))
+            for name in ("VIN", "VOUT", "GND")]
+
+    out_notes = list(notes or [])
+    out_notes.append(
+        f"{chip.get('mpn')}：{count} 脚全部有归属（"
+        + "、".join(f"{role}={','.join(pins[role])}" for role in sorted(pins))
+        + "）；SNS→VOUT、EP→GND 是手册要求，EN→VIN 是设计默认（常开）")
+    out_notes.append(
+        "本拓扑**没有 deck**：LDO 的判定是直流工作点 + 手册窗口，没有 AC/瞬态网表；"
+        "同源核对是「值 + 引脚映射」，不是网表对拍")
+    out_notes.append(
+        "CIN 只落图、不进稳定性判据（唯一判据是耐压 ≥2×Vin）；"
+        "CBYP 只落图，不进模型")
+    if any(role_net.get(r) == "VIN" for r in ("en",)):
+        out_notes.append("EN 绑 VIN = 显式常开；外部使能控制本版不做")
+    return Design("ldo_stability", parts, [], nets, out_notes)

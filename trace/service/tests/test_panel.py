@@ -375,6 +375,105 @@ class TestSallenKeyPanel(unittest.TestCase):
 
 
 
+class TestLdoPanel(unittest.TestCase):
+    """v0.15 第四栏：LDO 的面板状态必须是"工作点 + 手册窗口"，不是假仿真。"""
+
+    def test_state_shape_has_no_fake_simulation(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        self.assertTrue(s["ok"])
+        self.assertEqual(s["topology"]["id"], "ldo_stability")
+        # 显式 null：前端与测试都能断言"没有假装仿真"（ADR-030）
+        self.assertIsNone(s["sweep"])
+        self.assertIsNone(s["mc"])
+        self.assertEqual(s["fidelity"], "analytic")
+        roles = {p["role"] for p in s["parts"]}
+        self.assertEqual(roles, {"U", "CIN", "COUT", "CBYP"})
+        self.assertLess(s["timing"]["total_ms"], 300)
+
+    def test_esr_curve_is_labelled_as_a_lookup(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        ec = s["esr_curve"]
+        self.assertGreater(len(ec["points"]), 20)
+        self.assertLessEqual(len(ec["points"]), 80)
+        self.assertEqual(ec["window_ohm"], [0.002, 0.5])
+        self.assertAlmostEqual(ec["marker_ohm"], 0.0064071, places=6)
+        self.assertIn("25℃", ec["conditions"])
+        self.assertIsNotNone(ec["band"]["min_at_hz"])
+        # 曲线点必须是"频率递增、ESR 为正"的真数据
+        fs = [p[0] for p in ec["points"]]
+        self.assertEqual(fs, sorted(fs))
+        self.assertTrue(all(p[1] > 0 for p in ec["points"]))
+
+    def test_margins_cover_ldo_criteria(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        ids = {m["id"] for m in s["margins"]}
+        self.assertEqual(ids, {"dropout", "tj", "cout", "esr_lo", "esr_hi", "cin"})
+        order = {"fail": 0, "warn": 1, "ok": 2, "info": 3}
+        seq = [order[m["severity"]] for m in s["margins"]]
+        self.assertEqual(seq, sorted(seq), "余量榜必须先按危险度排序")
+
+    def test_no_esr_window_means_not_evaluated(self):
+        # AMS1117 的厂商手册没有 ESR 章节：稳定性必须"不可评估"，不是"通过"
+        s = panel.analyze({"topo": "ldo_stability", "part": "C2891839",
+                           "iout": "0.2"})
+        self.assertEqual(s["result"]["stability"], "not_evaluated")
+        esr = next(m for m in s["margins"] if m["id"] == "esr")
+        self.assertEqual(esr["kind"], "info")
+        self.assertIn("不可评估", esr["display"])
+        self.assertTrue(any("不可评估" in x for x in s["uncovered"]))
+
+    def test_mc_and_bias_are_rejected_not_ignored(self):
+        with self.assertRaises(ValueError):
+            panel.analyze({"topo": "ldo_stability", "mc": 100})
+        with self.assertRaises(ValueError):
+            panel.analyze({"topo": "ldo_stability", "bias_v": 5})
+
+    def test_esr_frequency_is_recorded_as_an_assumption(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        self.assertTrue(s["result"]["esr_freq_assumed"])
+        self.assertTrue(any("100kHz" in x for x in s["uncovered"]))
+        s2 = panel.analyze({"topo": "ldo_stability", "esr_freq": "1M"})
+        self.assertFalse(s2["result"]["esr_freq_assumed"])
+        self.assertAlmostEqual(s2["esr_curve"]["marker_ohm"],
+                               s2["result"]["esr_ohm"], places=15)
+
+    def test_candidates_must_satisfy_all_three_rules(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        c = s["candidates"]
+        for item in c["items"]:
+            self.assertEqual(item["role"], "COUT")
+            self.assertIsNone(item["price"])
+            lo, hi = s["esr_curve"]["window_ohm"]
+            self.assertGreaterEqual(item["esr_ohm"], lo)
+            self.assertLessEqual(item["esr_ohm"], hi)
+            self.assertGreaterEqual(item["cout_eff_uf"], 0.5)
+            self.assertGreaterEqual(item["voltage_rating"], 2 * 3.3)
+        self.assertIn("不编价差", c["price_note"])
+        # 越线的料必须给出原因，而不是悄悄消失
+        self.assertTrue(any("窗口" in x["reason"] or "频段" in x["reason"]
+                            or "耐压" in x["reason"] or "容值" in x["reason"]
+                            for x in c["excluded"]))
+
+    def test_xcheck_is_refused_without_a_netlist(self):
+        with self.assertRaises(ValueError) as ctx:
+            panel.run_xcheck({"topo": "ldo_stability"})
+        self.assertIn("没有 AC/瞬态网表", str(ctx.exception))
+
+    def test_catalog_includes_ldos(self):
+        data = panel.catalog_endpoint()
+        self.assertEqual(len(data["ldos"]), 2)
+        by_lcsc = {x["lcsc"]: x for x in data["ldos"]}
+        self.assertEqual(by_lcsc["C2867572"]["pins"]["ep"], ["7"])
+        self.assertEqual(by_lcsc["C2867572"]["esr_window_ohm"], [0.002, 0.5])
+        self.assertIsNone(by_lcsc["C2891839"]["esr_window_ohm"])
+
+    def test_provenance_has_ldo_formulas(self):
+        s = panel.analyze({"topo": "ldo_stability"})
+        labels = [f["label"] for f in s["provenance"]["formulas"]]
+        self.assertEqual(labels, ["压差", "功耗", "结温", "有效容值", "ESR 窗口"])
+        self.assertEqual(s["provenance"]["parts"][0]["kind"], "ldo")
+
+
 # --------------------------------------------------------------------------
 # 4. HTTP / WS 服务
 # --------------------------------------------------------------------------

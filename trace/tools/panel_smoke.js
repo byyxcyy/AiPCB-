@@ -55,6 +55,7 @@ function mkEl(tag) {
 
 const SELECT_IDS = new Set(['r-part', 'c-part', 'r1-part', 'r2-part',
   'sk-r1-part', 'sk-r2-part', 'sk-c1-part', 'sk-c2-part', 'sk-opamp-part',
+  'ldo-part', 'ldo-cout', 'ldo-cin', 'ldo-cbyp',
   'dist', 'sk-dist']);
 const els = new Map();
 function byId(id) {
@@ -62,7 +63,7 @@ function byId(id) {
   return els.get(id);
 }
 
-const tabs = ['rc_lpf', 'divider', 'sallen_key'].map((t) => {
+const tabs = ['rc_lpf', 'divider', 'sallen_key', 'ldo_stability'].map((t) => {
   const e = mkEl('button'); e.dataset.topo = t; return e;
 });
 
@@ -136,14 +137,18 @@ async function fetchJson(url, init) {
       candidates: byId('cands').children.length,
       provenance: byId('prov').children.length,
       sk_opamp_options: byId('sk-opamp-part').options.length,
+      ldo_options: byId('ldo-part').options.length,
     };
     const common = got.banner_hidden && got.solution.length > 0 &&
       got.margins.includes('/') && got.stats >= 4 && got.provenance >= 3;
     const skOk = TOPO !== 'sallen_key' ||
       (got.solution.includes('Q') && got.sk_opamp_options === 2);
+    // LDO：解里要有 Tj（工作点），下拉框要有 2 颗 LDO（+1 个"不绑定"）
+    const ldoOk = TOPO !== 'ldo_stability' ||
+      (got.solution.includes('Tj') && got.ldo_options === 3 && got.stats >= 5);
     console.log(JSON.stringify(got, null, 2));
-    console.log(common && skOk ? 'SMOKE_OK' : 'SMOKE_FAIL');
-    process.exit(common && skOk ? 0 : 1);
+    console.log(common && skOk && ldoOk ? 'SMOKE_OK' : 'SMOKE_FAIL');
+    process.exit(common && skOk && ldoOk ? 0 : 1);
   }, 300);
 })().catch((err) => {
   console.error(`SMOKE_FAIL: ${err.message}`);

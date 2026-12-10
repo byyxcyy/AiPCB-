@@ -23,6 +23,9 @@
     skVoutPk: $('sk-vout-pk'), skR1: $('sk-r1-part'), skR2: $('sk-r2-part'),
     skC1: $('sk-c1-part'), skC2: $('sk-c2-part'), skOpamp: $('sk-opamp-part'),
     skMc: $('sk-mc'), skDist: $('sk-dist'),
+    formLdo: $('form-ldo'), ldoVin: $('ldo-vin'), ldoIout: $('ldo-iout'),
+    ldoTa: $('ldo-ta'), ldoPart: $('ldo-part'), ldoCout: $('ldo-cout'),
+    ldoCin: $('ldo-cin'), ldoCbyp: $('ldo-cbyp'), ldoEsrFreq: $('ldo-esr-freq'),
     hint: $('input-hint'), solution: $('solution'), solutionSub: $('solution-sub'),
     chartTitle: $('chart-title'), chart: $('chart'), tooltip: $('tooltip'),
     banner: $('banner'), stats: $('chart-stats'), xcheckBtn: $('xcheck'),
@@ -55,9 +58,14 @@
       r1_part: 'C23008', r2_part: 'C23008', c1_part: 'C84723', c2_part: 'C1613',
       opamp_part: 'C398358', mc: 200, dist: 'auto',
     },
+    ldo_stability: {
+      vin: '5', iout: '0.5', ta: '25', part: 'C2867572',
+      cout_part: 'C15850', cin_part: 'C15849', cbyp_part: 'C1525',
+      esr_freq: '',
+    },
   };
 
-  const TOPOS = ['rc_lpf', 'divider', 'sallen_key'];
+  const TOPOS = ['rc_lpf', 'divider', 'sallen_key', 'ldo_stability'];
 
   let topo = TOPOS.includes(new URLSearchParams(location.search).get('topo'))
     ? new URLSearchParams(location.search).get('topo') : 'rc_lpf';
@@ -70,6 +78,7 @@
   let lastState = null;
   let catalog = [];
   let opamps = [];
+  let ldos = [];
   let hover = -1;
   let xcheckBusy = false;
   let timer = null;
@@ -149,6 +158,20 @@
       if (els.temp.value.trim() !== '') p.temp = Number(els.temp.value);
       return p;
     }
+    if (topo === 'ldo_stability') {
+      const p = {
+        topo, vin: els.ldoVin.value.trim(), iout: els.ldoIout.value.trim(),
+        ta: els.ldoTa.value.trim(),
+        part: els.ldoPart.value || null,
+        cout_part: els.ldoCout.value || null,
+        cin_part: els.ldoCin.value || null,
+        cbyp_part: els.ldoCbyp.value || null,
+      };
+      const f = els.ldoEsrFreq.value.trim();
+      if (f !== '') p.esr_freq = f;   // 空 = 默认 100k（报告里标为工程假设）
+      return p;
+    }
+    if (topo === 'ldo_stability' && cand.role === 'COUT') els.ldoCout.value = cand.lcsc;
     if (topo === 'sallen_key') {
       return {
         topo, fc: els.skFc.value.trim(), q: els.skQ.value.trim(),
@@ -207,6 +230,10 @@
       catalog = s.params_catalog;
       fillAllSelects(s);
     }
+    if (!ldos.length && s.ldo_catalog && s.ldo_catalog.length) {
+      ldos = s.ldo_catalog;
+      fillLdoSelect(els.ldoPart, s.inputs?.part || els.ldoPart.value);
+    }
     setText(els.ver, `v${s.version}`);
     els.fidelity.textContent = s.fidelity || 'analytic';
     els.fidelity.className = 'pill' + (s.fidelity === 'spice' ? ' spice' : '');
@@ -252,6 +279,12 @@
       const sub = [`f0 ${fmtHz(r.f0_hz)}`, `ζ ${r.zeta.toFixed(3)}`];
       if (gbw && gbw.required != null) sub.push(`运放 GBW 要求 ≥ ${fmtHz(gbw.required)}`);
       setText(els.solutionSub, sub.join(' · '));
+    } else if (s.topology.id === 'ldo_stability') {
+      setText(els.solution,
+        `${r.part.mpn} · ${fmtV(r.vout_v)} / ${Number(r.iout_a).toFixed(2)} A → Tj ${Number(r.tj_c).toFixed(1)} ℃`);
+      setText(els.solutionSub,
+        `Pd ${Number(r.pd_w).toFixed(3)} W · 压差 ${Number(r.headroom_v).toFixed(2)} V · ` +
+        (r.esr_ohm != null ? `ESR ${fmtOhm(r.esr_ohm)} @ ${niceHz(r.esr_freq_hz)}` : 'ESR 不可评估'));
     } else {
       setText(els.solution, `R1 ${r.R1_human} · R2 ${r.R2_human} → Vout ${r.vout_actual.toFixed(4)} V`);
       setText(els.solutionSub,
@@ -305,6 +338,9 @@
       if (cand.fc_hz) bits.push(`fc ${fmtHz(cand.fc_hz)}`);
       if (cand.q != null) bits.push(`Q ${Number(cand.q).toFixed(3)}`);
       if (cand.vout_v) bits.push(`Vout ${cand.vout_v.toFixed(4)} V`);
+      if (cand.esr_ohm != null) bits.push(`ESR ${fmtOhm(cand.esr_ohm)}`);
+      if (cand.cout_eff_uf != null) bits.push(`有效 ${Number(cand.cout_eff_uf).toFixed(3)} µF`);
+      if (cand.voltage_rating != null) bits.push(`额定 ${cand.voltage_rating} V`);
       if (cand.fc_err_pct != null && cand.q_err_pct != null) {
         bits.push(`fc 偏 ${cand.fc_err_pct.toFixed(2)}% · Q 偏 ${cand.q_err_pct.toFixed(2)}%`);
       } else if (cand.notes && cand.notes.length) {
@@ -312,11 +348,19 @@
       }
       main.append(el('div', 'cand-sub', bits.join(' · ')));
       btn.append(main);
-      const delta = cand.delta_err_pp;
       const err = el('div', 'cand-err');
-      err.append(el('div', `cand-${cand.verdict}`,
-        `${delta > 0 ? '+' : ''}${delta.toFixed(2)} pp`));
-      err.append(el('div', 'fine', `${cand.err_pct.toFixed(2)}% ${cand.q != null ? '最大偏差' : '偏差'}`));
+      if (cand.delta_err_pp != null && cand.err_pct != null) {
+        const delta = cand.delta_err_pp;
+        err.append(el('div', `cand-${cand.verdict}`,
+          `${delta > 0 ? '+' : ''}${delta.toFixed(2)} pp`));
+        err.append(el('div', 'fine',
+          `${cand.err_pct.toFixed(2)}% ${cand.q != null ? '最大偏差' : '偏差'}`));
+      } else if (cand.margin_frac != null) {
+        // LDO 的候选按"距窗口边界多远"排：margin_frac 是窗口两侧中较近的一侧
+        err.append(el('div', `cand-${cand.margin_frac > 0.2 ? 'better' : 'worse'}`,
+          `${(cand.margin_frac * 100).toFixed(0)}%`));
+        err.append(el('div', 'fine', '距窗口边界'));
+      }
       btn.append(err);
       btn.addEventListener('click', () => applyCandidate(cand));
       els.cands.append(btn);
@@ -368,6 +412,48 @@
         addKv(dl, '库规格',
           `GBW ${fmtHz(sp.gbw_hz)} · SR ${(sp.sr_v_per_s / 1e6).toFixed(1)} V/µs · ` +
           `Iout ${(sp.iout_a * 1e3).toFixed(0)} mA`);
+        addKv(dl, '库身份', `${part.libraryUuid} / ${part.uuid}`);
+        if (part.datasheet_url) {
+          const pages = (part.datasheet_pages || []);
+          addKvLink(dl, '手册', pages.length ? `p.${pages.join(',')}` : 'PDF',
+            part.datasheet_url);
+        }
+        addKv(dl, '来源', part.source || '未注明');
+        addKv(dl, '取数', part.fetched_at || '未注明');
+        card.append(dl);
+        els.prov.append(card);
+        continue;
+      }
+      if (part.kind === 'ldo') {
+        // LDO 不在参数表里：溯源给的是芯片库条目（引脚全归属 + 手册窗口 + θJA）
+        const pins = part.pins || {};
+        const names = part.pinNames || {};
+        const pinTxt = Object.keys(pins).sort().map((role) => {
+          const nums = pins[role];
+          const label = { vin: 'IN', vout: 'OUT', gnd: 'GND', en: 'EN',
+            sns: 'SNS', ep: 'EP' }[role] || role;
+          return `${label}=${nums.map((n) => names[n] ? `${n}(${names[n]})` : n).join('+')}`;
+        }).join(' · ');
+        addKv(dl, '封装', part.package);
+        addKv(dl, '规格', `${Number(part.vout_v).toFixed(2)} V / ${part.iout_max_a} A`);
+        addKv(dl, '引脚归属', pinTxt || '—');
+        const straps = part.requiredStraps || {};
+        const defaults = part.defaultStraps || {};
+        const strapTxt = [
+          ...Object.entries(straps).map(([a, b]) => `${a}→${b}（手册要求）`),
+          ...Object.entries(defaults).map(([a, b]) => `${a}→${b}（设计默认）`),
+        ].join(' · ');
+        if (strapTxt) addKv(dl, '强制连接', strapTxt);
+        addKv(dl, '热阻', `θJA ${part.theta_ja_c_per_w} ℃/W · Tj_max ${part.tj_max_c} ℃`);
+        if (part.theta_ja_conditions) addKv(dl, '热阻条件', part.theta_ja_conditions);
+        const win = part.esr_window_ohm;
+        addKv(dl, 'ESR 窗口',
+          win ? `${fmtOhm(win[0])} – ${fmtOhm(win[1])}` : '手册未给（稳定性不可评估）');
+        if (part.stability_condition) addKv(dl, '窗口条件', part.stability_condition);
+        const ps = part.pinSource || {};
+        if (ps.pinFingerprint) {
+          addKv(dl, '引脚指纹', String(ps.pinFingerprint).slice(0, 16) + '…（脚号+名字）');
+        }
         addKv(dl, '库身份', `${part.libraryUuid} / ${part.uuid}`);
         if (part.datasheet_url) {
           const pages = (part.datasheet_pages || []);
@@ -465,6 +551,20 @@
   }
 
   function renderHint(s) {
+    if (topo === 'ldo_stability') {
+      const r = s.result || {};
+      const notes = [];
+      if (r.stability === 'not_evaluated') {
+        notes.push(`稳定性不可评估：${r.esr_note || '缺窗口/缺 ESR 数据'}（unknown ≠ 通过）`);
+      }
+      if (r.esr_freq_assumed) {
+        notes.push('ESR 频点是默认 100kHz（工程假设）——手册通常不给测试频率，频点变了结论可能翻转');
+      }
+      if (!r.cout_uf) notes.push('未绑定输出电容：容值与 ESR 窗口都无法判定');
+      if (!r.cin_part) notes.push('未绑定输入电容 CIN：能判定但不满足落图前提（判据的输入 ≠ 设计的输入）');
+      setText(els.hint, notes.join('；'));
+      return;
+    }
     if (topo === 'sallen_key') {
       const r = s.result || {};
       const notes = [];
@@ -516,6 +616,16 @@
             pct(s.mc.q_spread_pct / 100));
         }
       }
+    } else if (s.topology.id === 'ldo_stability') {
+      addStat('Tj', `${Number(r.tj_c).toFixed(1)} ℃ / ${r.tj_max_c} ℃`);
+      addStat('Pd', `${Number(r.pd_w).toFixed(3)} W`);
+      addStat('headroom', `${Number(r.headroom_v).toFixed(2)} V`);
+      addStat('Cout 有效', r.cout_eff_uf != null ? `${Number(r.cout_eff_uf).toFixed(3)} µF` : '—');
+      addStat('ESR@f', r.esr_ohm != null ? fmtOhm(r.esr_ohm) : '不可评估');
+      if (s.esr_curve?.band) {
+        addStat('频段最低', `${fmtOhm(s.esr_curve.band.min_ohm)} @ ${niceHz(s.esr_curve.band.min_at_hz)}`,
+          '（频段是假设）');
+      }
     } else {
       addStat('Vout', `${r.vout_actual.toFixed(4)} V`);
       addStat('偏差', `${r.vout_error_pct.toFixed(2)}%`);
@@ -550,6 +660,10 @@
   }
 
   function renderChart(s) {
+    if (s.topology.id === 'ldo_stability' && s.result && s.esr_curve) {
+      drawLdo(s);
+      return;
+    }
     if (!s.result || s.result.feasibility === 'infeasible' || !s.sweep) {
       clearChart();
       if (s.topology.id === 'divider') drawDivider(s);
@@ -564,6 +678,15 @@
   }
 
   function fmtHz(v) { return niceHz(v); }
+
+  function fmtOhm(v) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    if (v >= 1) return `${v.toFixed(3)} Ω`;
+    if (v >= 1e-3) return `${(v * 1e3).toFixed(v >= 1e-2 ? 2 : 3)} mΩ`;
+    return `${(v * 1e6).toFixed(1)} µΩ`;
+  }
+
+  function fmtV(v) { return `${Number(v).toFixed(2)} V`; }
 
   function niceHz(v) {
     if (!Number.isFinite(v)) return '—';
@@ -736,6 +859,153 @@
     els.chart._map = { L, R, f0, f1, px, f };
   }
 
+  function drawLdo(s) {
+    const { ctx, w, h } = fitCanvas();
+    ctx.clearRect(0, 0, w, h);
+    const r = s.result;
+    const ec = s.esr_curve || {};
+    const L = 56, R = 18, T = 16;
+    const gaugeH = 96;
+    const plotH = Math.max(90, h - T - gaugeH - 16);
+    const plotW = w - L - R;
+
+    // 背景提示：这条曲线是查表，不是仿真（ADR-030）
+    ctx.font = '11px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = '#7d8b9b';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillText('ESR(f) 来自参数表曲线（厂商数据）· 不是仿真', L, T - 3);
+
+    const pts = ec.points || [];
+    if (!pts.length) {
+      ctx.fillStyle = '#b4232c';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`ESR 曲线不可评估：${ec.reason || '缺数据'}`, L, T + plotH / 2);
+    } else {
+      const f0 = pts[0][0], f1 = pts[pts.length - 1][0];
+      const lx0 = Math.log10(f0), lx1 = Math.log10(f1);
+      const vals = pts.map((p) => p[1]);
+      const win = ec.window_ohm;
+      const all = win ? [...vals, win[0], win[1]] : vals;
+      const lv0 = Math.log10(Math.min(...all)) - 0.15;
+      const lv1 = Math.log10(Math.max(...all)) + 0.15;
+      const px = (fv) => L + (Math.log10(fv) - lx0) / (lx1 - lx0) * plotW;
+      const py = (v) => T + (lv1 - Math.log10(v)) / (lv1 - lv0) * plotH;
+
+      // 网格：频率十倍频 + ESR 十倍频
+      ctx.strokeStyle = '#eef2f7';
+      ctx.lineWidth = 1;
+      for (let dec = Math.ceil(lx0); dec <= Math.floor(lx1); dec += 1) {
+        const x = px(10 ** dec);
+        ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + plotH); ctx.stroke();
+      }
+      ctx.fillStyle = '#7d8b9b';
+      ctx.font = '10px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      for (let dec = Math.ceil(lx0); dec <= Math.floor(lx1); dec += 1) {
+        ctx.fillText(niceHz(10 ** dec).replace(' ', ''), px(10 ** dec), T + plotH + 4);
+      }
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (let dec = Math.ceil(lv0); dec <= Math.floor(lv1); dec += 1) {
+        const y = py(10 ** dec);
+        ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + plotW, y); ctx.stroke();
+        ctx.fillText(fmtOhm(10 ** dec), L - 6, y);
+      }
+
+      // 手册窗口：一条带（上下界）
+      if (win) {
+        const yTop = py(win[1]), yBot = py(win[0]);
+        ctx.fillStyle = 'rgba(79, 138, 91, .16)';
+        ctx.fillRect(L, yTop, plotW, Math.max(2, yBot - yTop));
+        ctx.strokeStyle = 'rgba(79, 138, 91, .7)';
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath(); ctx.moveTo(L, yTop); ctx.lineTo(L + plotW, yTop);
+        ctx.moveTo(L, yBot); ctx.lineTo(L + plotW, yBot); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#4f8a5b';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+        ctx.fillText(`手册上限 ${fmtOhm(win[1])}`, L + 4, yTop - 2);
+        ctx.textBaseline = 'top';
+        ctx.fillText(`手册下限 ${fmtOhm(win[0])}`, L + 4, yBot + 2);
+      }
+
+      // ESR 曲线
+      ctx.strokeStyle = '#b4232c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      pts.forEach(([fv, rv], i) => {
+        const x = px(fv), y = py(rv);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // 自谐振谷
+      if (ec.band) {
+        const x = px(ec.band.min_at_hz), y = py(ec.band.min_ohm);
+        ctx.fillStyle = '#b4232c';
+        ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#66778a';
+        ctx.textAlign = x > w - 150 ? 'right' : 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`最低 ${fmtOhm(ec.band.min_ohm)} @ ${niceHz(ec.band.min_at_hz)}`,
+          x + (x > w - 150 ? -6 : 6), y - 4);
+      }
+
+      // 判定频点
+      if (ec.marker_hz) {
+        const x = px(ec.marker_hz);
+        ctx.strokeStyle = '#2f6fed';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, T + plotH); ctx.stroke();
+        ctx.fillStyle = '#2f6fed';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(`判定 ${niceHz(ec.marker_hz)}`, x + 4, T + 2);
+        if (ec.marker_ohm != null) {
+          ctx.beginPath(); ctx.arc(x, py(ec.marker_ohm), 3.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    // 两条工作点刻度：Tj（含 0.8 降额线）与压差
+    const gx = L, gw = plotW;
+    let gy = T + plotH + 26;
+    const tjMax = Number(r.tj_max_c);
+    const ta = Number(r.ta_c);
+    const tj = Number(r.tj_c);
+    const span = Math.max(tjMax - ta, 1);
+    ctx.font = '11px -apple-system, "PingFang SC", sans-serif';
+    ctx.fillStyle = '#66778a';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillText(`Tj ${tj.toFixed(1)} ℃ / 上限 ${tjMax} ℃（Ta ${ta} ℃）`, gx, gy - 4);
+    // 刻度从 Ta 起：余量按"从环境到上限"归一，与 margins 同一口径
+    bar(ctx, gx, gy, gw, 10, (tj - ta) / span, tj > 0.8 * tjMax ? '#b4232c' : '#2f6fed');
+    const derateX = gx + gw * ((0.8 * tjMax - ta) / span);
+    ctx.strokeStyle = '#d69e2e';
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath(); ctx.moveTo(derateX, gy - 2); ctx.lineTo(derateX, gy + 12); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#a08a5f';
+    ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+    ctx.fillText('0.8×降额', derateX - 3, gy + 13);
+
+    gy += 42;
+    const vdo = r.dropout_v;
+    const head = Number(r.headroom_v);
+    ctx.fillStyle = '#66778a';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    const maxV = Math.max(head, vdo || 0) * 1.25 || 1;
+    ctx.fillText(`压差 ${head.toFixed(2)} V` + (vdo != null ? ` / 手册上限 ${vdo} V` : '（手册无压差点）'),
+      gx, gy - 4);
+    bar(ctx, gx, gy, gw, 10, head / maxV, vdo != null && head < vdo ? '#b4232c' : '#4f8a5b');
+    if (vdo != null) {
+      const vx = gx + gw * (vdo / maxV);
+      ctx.strokeStyle = '#b4232c';
+      ctx.beginPath(); ctx.moveTo(vx, gy - 2); ctx.lineTo(vx, gy + 12); ctx.stroke();
+      ctx.fillStyle = '#b4232c';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+      ctx.fillText('压差上限', vx - 3, gy + 13);
+    }
+  }
+
   function drawDivider(s) {
     const { ctx, w, h } = fitCanvas();
     ctx.clearRect(0, 0, w, h);
@@ -883,6 +1153,32 @@
     fillSelect(els.skC1, 'capacitor', inputs.c1_part || els.skC1.value);
     fillSelect(els.skC2, 'capacitor', inputs.c2_part || els.skC2.value);
     fillSelect(els.skOpamp, 'opamp', inputs.opamp_part || els.skOpamp.value);
+    fillLdoSelect(els.ldoPart, inputs.part || els.ldoPart.value);
+    fillSelect(els.ldoCout, 'capacitor', inputs.cout_part || els.ldoCout.value);
+    fillSelect(els.ldoCin, 'capacitor', inputs.cin_part || els.ldoCin.value);
+    fillSelect(els.ldoCbyp, 'capacitor', inputs.cbyp_part || els.ldoCbyp.value);
+  }
+
+  function fillLdoSelect(sel, keep) {
+    if (!sel) return;
+    const cur = keep || sel.value;
+    sel.replaceChildren();
+    const none = el('option', '', '— 不绑定 —');
+    none.value = '';
+    sel.append(none);
+    for (const p of ldos) {
+      const o = el('option', '', `${p.lcsc} · ${p.mpn}`);
+      const win = p.esr_window_ohm;
+      o.title = [
+        `${p.manufacturer} ${p.package}`,
+        `${Number(p.vout_v).toFixed(1)} V / ${p.iout_max_a} A`,
+        win ? `ESR 窗口 ${fmtOhm(win[0])}–${fmtOhm(win[1])}` : '手册没有 ESR 窗口（稳定性不可评估）',
+        `θJA ${p.theta_ja_c_per_w} ℃/W`,
+      ].filter(Boolean).join(' · ');
+      o.value = p.lcsc;
+      sel.append(o);
+    }
+    if (cur && Array.from(sel.options).some((o) => o.value === cur)) sel.value = cur;
   }
 
   function fillSelect(sel, kind, keep) {
@@ -927,8 +1223,17 @@
     els.formRc.hidden = next !== 'rc_lpf';
     els.formDivider.hidden = next !== 'divider';
     els.formSk.hidden = next !== 'sallen_key';
-    els.chartTitle.textContent = next === 'divider' ? '工作点' : '幅频 / 相频';
-    document.getElementById('legend').hidden = next === 'divider';
+    els.formLdo.hidden = next !== 'ldo_stability';
+    els.chartTitle.textContent = next === 'divider' ? '工作点'
+      : next === 'ldo_stability' ? 'ESR(f) · 手册窗口 · 工作点'
+      : '幅频 / 相频';
+    document.getElementById('legend').hidden =
+      next === 'divider' || next === 'ldo_stability';
+    // LDO 没有 AC/瞬态网表：按钮存在即为误导，直接禁用并说明（ADR-030）
+    els.xcheckBtn.disabled = next === 'ldo_stability';
+    els.xcheckBtn.title = next === 'ldo_stability'
+      ? 'LDO 没有 AC/瞬态网表可对拍：判据是压差/结温/手册窗口'
+      : '同一组元件值，解析 vs ngspice';
   }
 
   function switchTopo(next) {
@@ -953,6 +1258,14 @@
       els.iMa.value = d.i_ma;
       setSelect(els.r1Part, d.r1_part);
       setSelect(els.r2Part, d.r2_part);
+    } else if (topo === 'ldo_stability') {
+      const d = DEFAULTS.ldo_stability;
+      els.ldoVin.value = d.vin; els.ldoIout.value = d.iout; els.ldoTa.value = d.ta;
+      els.ldoEsrFreq.value = d.esr_freq;
+      setSelect(els.ldoPart, d.part);
+      setSelect(els.ldoCout, d.cout_part);
+      setSelect(els.ldoCin, d.cin_part);
+      setSelect(els.ldoCbyp, d.cbyp_part);
     } else {
       const d = DEFAULTS.sallen_key;
       els.skFc.value = d.fc; els.skQ.value = d.q; els.skRs.value = d.rs;
@@ -1059,7 +1372,7 @@
   function bind() {
     els.tabs.forEach((t) => t.addEventListener('click', () => switchTopo(t.dataset.topo)));
     els.reset.addEventListener('click', () => { applyDefaults(); requestUpdate(true); });
-    for (const node of [els.formRc, els.formDivider, els.formSk]) {
+    for (const node of [els.formRc, els.formDivider, els.formSk, els.formLdo]) {
       node.addEventListener('input', scheduleUpdate);
       node.addEventListener('change', scheduleUpdate);
     }
@@ -1095,6 +1408,14 @@
       if (q.get('opamp')) setSelect(els.skOpamp, q.get('opamp'));
       return;
     }
+    if (topo === 'ldo_stability') {
+      if (q.get('vin')) els.ldoVin.value = q.get('vin');
+      if (q.get('iout')) els.ldoIout.value = q.get('iout');
+      if (q.get('ta')) els.ldoTa.value = q.get('ta');
+      if (q.get('part')) setSelect(els.ldoPart, q.get('part'));
+      if (q.get('cout')) setSelect(els.ldoCout, q.get('cout'));
+      return;
+    }
     if (q.get('fc')) els.fc.value = q.get('fc');
     if (q.get('cpart')) setSelect(els.cPart, q.get('cpart'));
     if (q.get('bias')) els.biasV.value = q.get('bias');
@@ -1108,6 +1429,7 @@
       const data = await resp.json();
       catalog = data.items || [];
       opamps = data.opamps || [];
+      ldos = data.ldos || [];
     } catch (err) {
       showBanner(`料号目录加载失败：${err.message}`, 'warn');
     }

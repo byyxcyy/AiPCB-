@@ -2,6 +2,15 @@
 
 CLI 与 HTTP 服务都走这里，避免两条路径各拼一份数据。
 拓扑本身（``topologies/ldo_stability.py``）只吃数值，不读 JSON。
+
+v0.15 起多接两颗**只落图、不进判据**的电容：
+
+- ``CIN`` 输入滤波电容：判据不需要（稳定性只看输出端），但**落图必填**——
+  10 §4 记的失败模式正是「只有输出电容、没有输入滤波」；
+- ``CBYP`` 100nF 旁路：可选，只落图。
+
+两颗都进 ``parts``（角色 ``CIN``/``CBYP``），但拓扑的数值判定不碰它们；
+唯一的判据是「输入电容耐压 ≥ 2×Vin」（经验项，见 ``margins.for_ldo``）。
 """
 
 from __future__ import annotations
@@ -16,8 +25,22 @@ from .topologies import ldo_stability
 DEFAULT_ESR_FREQ_HZ = 1e5
 
 
+def _capacitor(part: str, role: str, table: ParamTable) -> tuple[object, float]:
+    """绑定一颗电容料号 → (参数表记录, 容值 µF)。角色名只用于报错。"""
+    rec = table.require(part)
+    if rec.kind != "capacitor":
+        raise ParamError(f"{part} 是 {rec.kind}，不能当{role}用")
+    try:
+        uf = rec.numeric_value() * 1e6
+    except ParamError as exc:
+        raise ParamError(f"{part} 无法参与求解：{exc}") from exc
+    return rec, uf
+
+
 def analyze(*, part: str, vin: float, iout: float, ta: float,
             cout_part: str | None = None,
+            cin_part: str | None = None,
+            cbyp_part: str | None = None,
             esr_freq_hz: float = DEFAULT_ESR_FREQ_HZ,
             esr_freq_explicit: bool = False) -> tuple[dict, list[dict]]:
     """返回 (结果 dict, 参数出处的 parts)。缺数据不猜：写清不可评估的原因。"""
@@ -33,16 +56,17 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
     band = None
     notes: list[str] = []
 
+    # 只落图、不进判据的两颗电容（CIN 落图必填，CBYP 可选）。
+    # 它们必须先进 parts：设计网表要拿他们的 LCSC/库身份，报告也要出处。
+    cin_rec = cbyp_rec = None
+    table = ParamTable()      # 一张表读一次：面板一次请求里最多三颗电容
+    if cin_part:
+        cin_rec, _cin_uf = _capacitor(cin_part, "输入电容", table)
+        parts.append(cin_rec.provenance(role="CIN"))
+
     if cout_part:
-        table = ParamTable()
-        rec = table.require(cout_part)
-        if rec.kind != "capacitor":
-            raise ParamError(f"{cout_part} 是 {rec.kind}，不能当输出电容用")
-        try:
-            cout_uf = rec.numeric_value() * 1e6
-        except ParamError as exc:
-            raise ParamError(f"{cout_part} 无法参与求解：{exc}") from exc
-        prov = rec.provenance(role="C")
+        rec, cout_uf = _capacitor(cout_part, "输出电容", table)
+        prov = rec.provenance(role="COUT")
         parts.append(prov)
 
         # ESR：曲线是 25℃/0V 下的典型值；工作点的温度/偏压偏移没有数据
@@ -85,6 +109,10 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
                 f"有效容值：{cout_uf:g}µF × 偏压 {chip.vout_v:g}V 保持率 "
                 f"{ratio:.3f} = {cout_eff:.4g}µF（曲线 @25℃，结温下的偏移未建模）")
 
+    if cbyp_part:
+        cbyp_rec, _cbyp_uf = _capacitor(cbyp_part, "旁路电容", table)
+        parts.append(cbyp_rec.provenance(role="CBYP"))
+
     res = ldo_stability.solve(
         part=p, vin=vin, iout=iout, ta=ta,
         cout_uf=cout_uf, cout_eff_uf=cout_eff,
@@ -92,6 +120,10 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
         esr_band=band, esr_note="；".join(notes) if notes else "")
 
     result = res.to_dict()
+    # 设计网表要的是"落哪颗"，不是"判哪颗"：CIN/CBYP 的数值与耐压在这里显式给出，
+    # 让设计层不必回头读参数表（也就不会与判定用的那颗不一致）。
+    result["cin_part"] = _cap_info(cin_rec, "CIN") if cin_rec else None
+    result["cbyp_part"] = _cap_info(cbyp_rec, "CBYP") if cbyp_rec else None
     result["margins"] = [m.to_dict() for m in
                          margins.for_ldo(result, None, parts, None, {})]
     result["esr_freq_assumed"] = not esr_freq_explicit
@@ -99,4 +131,18 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
         result["assumptions"].append(
             f"ESR 频点 {esr_freq_hz/1e3:.4g}kHz 是默认工程假设（手册未给测试频率）；"
             "用 --esr-freq 可以显式指定")
+    if cin_rec is not None:
+        result["assumptions"].append(
+            "输入电容 CIN 只进设计网表与耐压降额余量：手册推荐容值未登记为数据，"
+            "容值不做判定（判据的输入 ≠ 设计的输入）")
     return result, parts
+
+
+def _cap_info(rec, role: str) -> dict:
+    """给设计网表用的一颗电容：料号 + 数值（µF）+ 耐压 + 出处。"""
+    return {
+        "role": role, "lcsc": rec.lcsc, "mpn": rec.mpn,
+        "value": rec.value, "value_uf": rec.numeric_value() * 1e6,
+        "voltage_rating": (rec.conditions or {}).get("voltage_rating"),
+        "source": rec.source,
+    }
