@@ -122,3 +122,7 @@ bin/eda-design reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 - [ ] iframe 面板：余量榜 + 曲线 + 候选替换
 - [x] v0.4 阶段 3：设计网表 → playbook → `sch apply` → 回读对账（8 条判据，88 测试）
 - [ ] 拓扑扩展：Sallen-Key / LDO 稳定性 / LED 限流 / 分压 ADC 版
+
+## 许可
+
+MIT，见仓库根目录 [LICENSE](../LICENSE)。
