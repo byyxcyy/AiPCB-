@@ -25,7 +25,8 @@
     skMc: $('sk-mc'), skDist: $('sk-dist'),
     formLdo: $('form-ldo'), ldoVin: $('ldo-vin'), ldoIout: $('ldo-iout'),
     ldoTa: $('ldo-ta'), ldoPart: $('ldo-part'), ldoCout: $('ldo-cout'),
-    ldoCin: $('ldo-cin'), ldoCbyp: $('ldo-cbyp'), ldoEsrFreq: $('ldo-esr-freq'),
+    ldoCin: $('ldo-cin'), ldoCbyp: $('ldo-cbyp'), ldoEn: $('ldo-en'),
+    ldoEsrFreq: $('ldo-esr-freq'),
     hint: $('input-hint'), solution: $('solution'), solutionSub: $('solution-sub'),
     chartTitle: $('chart-title'), chart: $('chart'), tooltip: $('tooltip'),
     banner: $('banner'), stats: $('chart-stats'), xcheckBtn: $('xcheck'),
@@ -47,7 +48,7 @@
   const DEBOUNCE_MS = 180;
   const DEFAULTS = {
     rc_lpf: {
-      fc: '1.45k', rs: '100', rl: '1M', r_part: 'C21190', c_part: 'C14663',
+      fc: '1.45k', rs: '100', rl: '1M', r_part: 'C21190', c_part: 'C1591',
       bias_v: '', temp: '', mc: 200, dist: 'auto',
     },
     divider: {
@@ -61,7 +62,7 @@
     ldo_stability: {
       vin: '5', iout: '0.5', ta: '25', part: 'C2867572',
       cout_part: 'C15850', cin_part: 'C15849', cbyp_part: 'C1525',
-      esr_freq: '',
+      en_mode: 'vin', esr_freq: '',
     },
   };
 
@@ -166,6 +167,7 @@
         cout_part: els.ldoCout.value || null,
         cin_part: els.ldoCin.value || null,
         cbyp_part: els.ldoCbyp.value || null,
+        en_mode: els.ldoEn ? (els.ldoEn.value || 'vin') : 'vin',
       };
       const f = els.ldoEsrFreq.value.trim();
       if (f !== '') p.esr_freq = f;   // 空 = 默认 100k（报告里标为工程假设）
@@ -1266,6 +1268,7 @@
       setSelect(els.ldoCout, d.cout_part);
       setSelect(els.ldoCin, d.cin_part);
       setSelect(els.ldoCbyp, d.cbyp_part);
+      setSelect(els.ldoEn, d.en_mode);
     } else {
       const d = DEFAULTS.sallen_key;
       els.skFc.value = d.fc; els.skQ.value = d.q; els.skRs.value = d.rs;

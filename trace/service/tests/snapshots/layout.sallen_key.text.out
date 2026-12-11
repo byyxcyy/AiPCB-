@@ -2,7 +2,7 @@
 # argv: layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 --opamp-part C398358 --page SNAP_PAGE --report snap_sk
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: sallen_key  页面: PAGE-SNAPSHOT
 设计网表: 5 器件 / 6 网络 / 2 个板外边界

@@ -271,6 +271,53 @@ def check(page: str) -> dict:
     }
 
 
+def clear_page(page: str) -> dict:
+    """清空一页（只用于"我们刚落完的那一页"的确定性重落，不碰别人的图）。
+
+    destagger 在旧几何上曾出现过"回滚没恢复干净"（2026-12-11 实测），
+    所以调用方要在版式整理后复核电气；坏了就清页 + 按同一份 playbook 重落——
+    位号固定在 playbook 里，重落不会换名。
+    """
+    payload = _envelope(["sch", "clear", "--doc", page], timeout=120)
+    return payload.get("result") or {}
+
+
+def destagger(page: str, *, rounds: int = 6, max_attempts: int = 3,
+              max_moves: int = 1, timeout: float = 420.0) -> dict:
+    """落图后收拾版式：``sch destagger --apply``（v0.17 欠账批）。
+
+    为什么由工具链做而不是让用户手跑：13 个标记挤在 7 脚符号旁，
+    首轮落图必然有 marker-overlap；destagger 会换方向/桩长并逐轮用
+    ``sch check`` 复验，电气项一恶化就整批回滚。它不动器件、不断网，
+    只搬标记——所以放在 ``--apply`` 之后、回读对账之前。
+
+    返回结构化结果（``overlapsBefore`` / ``overlapsAfter`` / ``converged`` /
+    ``rolledBack`` / ``rounds``）。命令本身失败不是"落图失败"：
+    调用方把错误写进报告，电气对账照常进行。
+    """
+    args = ["sch", "destagger", "--apply", "--json",
+            "--max-rounds", str(rounds),
+            "--max-attempts", str(max_attempts),
+            "--max-moves", str(max_moves),
+            "--doc", page]
+    code, out, err = run_easyeda(args, timeout=timeout)
+    text = out.strip()
+    if not text:
+        raise CanvasUnavailable(
+            f"sch destagger 无输出（exit={code}）：{err.strip()[:300]}")
+    start = text.find("{")
+    if start < 0:
+        raise CanvasUnavailable(f"sch destagger 输出不是 JSON：{text[:300]}")
+    try:
+        result, _ = json.JSONDecoder().raw_decode(text[start:])
+    except json.JSONDecodeError as exc:
+        raise CanvasUnavailable(f"sch destagger 输出不是 JSON：{text[:300]}") from exc
+    if code != 0 and "overlapsAfter" not in result:
+        raise CanvasUnavailable(
+            f"sch destagger 失败（exit={code}）：{err.strip()[:300]}")
+    return result
+
+
 def connectivity(page: str) -> dict:
     """``sch connectivity --page``：与布局无关的连接 IR（官方读路径）。
 

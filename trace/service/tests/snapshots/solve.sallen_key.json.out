@@ -2,7 +2,7 @@
 # argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "topology": "sallen_key",

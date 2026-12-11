@@ -1053,10 +1053,33 @@ def cmd_layout(args: argparse.Namespace) -> int:
 
     # 写画布不自己实现：只调 easyeda CLI（ADR-001）；写后必须回读（规则 2）
     applied = canvas.apply_playbook(pb_path, page=page_uuid, yes=True)
+    # 落图后先收版式：marker-overlap 是纯视觉项，destagger 会逐轮复验电气、
+    # 恶化即回滚；它不动器件，所以放在回读对账之前（v0.17 欠账批）。
+    try:
+        layout_fix = canvas.destagger(page_uuid)
+    except canvas.CanvasUnavailable as exc:
+        layout_fix = {"error": str(exc)}
+    # destagger 之后必须复核电气：它在旧几何上出现过"回滚没恢复干净"。
+    # 坏了的恢复方式是确定的：清掉这张刚落的页，按同一份 playbook 重落
+    # （designator 固定在 playbook 里，不会换名），电气优先于版式。
+    chk = canvas.check(page_uuid)
+    bad = {k: int((chk.get("summary") or {}).get(k) or 0)
+           for k in reconcile.GEOMETRY_BLOCKING}
+    bad = {k: v for k, v in bad.items() if v}
+    if bad:
+        canvas.clear_page(page_uuid)
+        canvas.apply_playbook(pb_path, page=page_uuid, yes=True)
+        again = canvas.check(page_uuid)
+        layout_fix.update({
+            "recovered": True, "recoveredFrom": bad,
+            "error": layout_fix.get("error") or "destagger 后电气项恶化",
+            "overlapsAfter": int((again.get("summary") or {}).get("markerOverlaps") or 0),
+        })
     payload = _do_reconcile(d, page_uuid)
     payload["page"] = {"uuid": page_uuid, "label": args.page}
     payload["playbook"] = {"path": pb_path, "summary": playbook.summary(pb),
                            "engine": applied}
+    payload["layout_fix"] = layout_fix
     payload["applied"] = True
 
     if args.report:
@@ -1070,6 +1093,17 @@ def cmd_layout(args: argparse.Namespace) -> int:
         _dump(payload)
     else:
         _print_reconcile(payload, page_uuid)
+        fix = payload.get("layout_fix") or {}
+        if fix.get("error"):
+            print(f"  版式整理: 跳过（{fix['error']}）")
+        else:
+            moved = len(((fix.get("plan") or {}).get("moves")) or [])
+            print(f"  版式整理: destagger 搬迁 {moved} 个（{fix.get('rounds', 0)} 轮），"
+                  f"marker-overlap {fix.get('overlapsBefore', '?')} → "
+                  f"{fix.get('overlapsAfter', '?')}"
+                  + ("（电气未变）" if not fix.get("rolledBack")
+                     and not fix.get("recovered") else
+                     "；⚠ 电气项恶化，已清页重落（版式保持首轮）"))
         if args.report:
             print(f"  报告: {payload['artifacts']['report_json']}  "
                   f"{payload['artifacts']['report_md']}")
@@ -1172,6 +1206,26 @@ def cmd_params(args: argparse.Namespace) -> int:
         ass = rec.dc_bias_assessment(args.voltage, args.temp)
         ratio = ass["factor"]
         status = ass["status"]
+        if getattr(args, "json", False):
+            meta = rec.dc_bias_meta or {}
+            nominal = rec.numeric_value() if rec.value else None
+            _dump({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "voltage_v": args.voltage, "temperature_c": args.temp,
+                "factor": ratio, "status": status,
+                "assessment": ass,
+                "nominal_f": nominal,
+                "effective_f": (nominal * ratio
+                                if nominal is not None and ratio is not None else None),
+                "curve": {"points": len(rec.dc_bias or []),
+                          "range_v": list(rec.dc_bias_range or []),
+                          "conditions": rec.dc_bias_conditions(),
+                          "source_url": meta.get("source_url"),
+                          "cross_checked_url": meta.get("cross_checked_url"),
+                          "curve_sha256": meta.get("curve_sha256"),
+                          "fetched_at": meta.get("fetched_at")},
+            })
+            return 0
         if ratio is None:
             print(f"{rec.lcsc} {rec.mpn} @ {args.voltage:g}V: 不可评估（{status}）")
             rng = rec.dc_bias_range
@@ -1202,6 +1256,27 @@ def cmd_params(args: argparse.Namespace) -> int:
         rec = table.require(args.lcsc)
         freq = parse(args.freq)
         val, status = rec.esr_at(freq)
+        if getattr(args, "json", False):
+            meta = rec.esr_meta or {}
+            cond = meta.get("conditions") or {}
+            note = None
+            if args.temp is not None and cond.get("temperature_c") is not None \
+                    and abs(float(args.temp) - float(cond["temperature_c"])) > 1.0:
+                note = (f"温度 {args.temp:g}℃ 与曲线条件 "
+                        f"{float(cond['temperature_c']):g}℃ 不同：温度依赖未建模")
+            _dump({
+                "lcsc": rec.lcsc, "mpn": rec.mpn,
+                "freq_hz": freq, "esr_ohm": val, "status": status,
+                "temperature_note": note,
+                "curve": {"points": len(rec.esr or []),
+                          "range_hz": list(rec.esr_range or []),
+                          "conditions": rec.esr_conditions(),
+                          "source_url": meta.get("source_url"),
+                          "cross_checked_url": meta.get("cross_checked_url"),
+                          "curve_sha256": meta.get("curve_sha256"),
+                          "fetched_at": meta.get("fetched_at")},
+            })
+            return 0
         if val is None:
             print(f"{rec.lcsc} {rec.mpn} @ {freq:g}Hz: 不可评估（{status}）")
             rng = rec.esr_range
@@ -1305,6 +1380,15 @@ def cmd_eext(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """MCP stdio 服务（v0.17 欠账批第 6 步）：只转发 CLI 的 --json。"""
+    from . import mcp
+    if args.list:
+        _dump({"schema": "trace.mcp/1", "tools": mcp.build_tools()})
+        return 0
+    return mcp.serve(sys.stdin, sys.stdout)
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
     serve(args.host, args.port)
@@ -1381,6 +1465,8 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--ta", default=None, help="环境温度（℃）")
         s.add_argument("--esr-freq", default=None,
                        help="判定稳定性时取 ESR 的频率（默认 100k，工程假设）")
+        s.add_argument("--en-mode", default=None, choices=["vin", "ext"],
+                       help="LDO 的 EN 接法：vin=显式常开（默认）；ext=外部使能（落 EN 端口）")
         s.add_argument("--vout-pk", default=None,
                        help="输出峰值电压（V）：用于 SR / Iout 要求；不给就标未评估")
         s.add_argument("--opamp-gbw", default=None,
@@ -1452,8 +1538,12 @@ def build_parser() -> argparse.ArgumentParser:
     pe.add_argument("--freq", default="100k", help="频率，如 100k / 1M（默认 100k）")
     pe.add_argument("--temp", type=float, default=None,
                     help="工作温度 ℃：与曲线条件不同即标注未建模")
+    pe.add_argument("--json", action="store_true",
+                    help="机读输出（MCP / skill 走这条，不解析人类文本）")
     pb.add_argument("--temp", type=float, default=None,
                     help="工作温度 ℃；与曲线条件不同则判不可评估（TCC×偏压未建模）")
+    pb.add_argument("--json", action="store_true",
+                    help="机读输出（MCP / skill 走这条，不解析人类文本）")
     pr.set_defaults(func=cmd_params)
 
     pn = sub.add_parser("panel", help="iframe 面板：地址、宿主接线、延迟实测（阶段 4）")
@@ -1481,6 +1571,11 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--report", default=None)
     rc.set_defaults(func=cmd_reconcile)
 
+    pm = sub.add_parser("mcp", help="MCP stdio 服务：工具 schema 由拓扑声明生成")
+    pm.add_argument("--list", action="store_true",
+                    help="只打印工具清单（JSON），不起服务")
+    pm.set_defaults(func=cmd_mcp)
+
     sv = sub.add_parser("serve", help="本地 HTTP 服务")
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8765)
@@ -1491,7 +1586,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.cmd == "serve":
+    if args.cmd in ("serve", "mcp"):
         return args.func(args)
     if args.cmd == "doctor":
         return args.func(args)

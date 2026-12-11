@@ -2,7 +2,7 @@
 # argv: solve --topo rc_lpf --fc 1k --rs 100 --rl 1M
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: rc_lpf
   R = 4.75kΩ   C = 33nF

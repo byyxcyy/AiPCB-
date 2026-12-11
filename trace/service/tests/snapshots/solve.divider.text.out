@@ -2,7 +2,7 @@
 # argv: solve --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: divider
   R1 = 4.64kΩ   R2 = 9.09kΩ

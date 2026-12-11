@@ -37,6 +37,9 @@ def reject_foreign(req) -> None:
             getattr(req, "cin_part", None) or getattr(req, "cbyp_part", None)):
         raise ParamError("--cin-part/--cbyp-part 只对 ldo_stability 有意义"
                          "（输入滤波/旁路电容是 LDO 落图的角色）")
+    if req.topo != "ldo_stability" and getattr(req, "en_mode", None) \
+            not in (None, ""):
+        raise ParamError("--en-mode 只对 ldo_stability 有意义（EN 是 LDO 的使能脚）")
 
 
 @dataclass

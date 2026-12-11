@@ -1,8 +1,8 @@
 # snapshot: solve_bound.rc_lpf.json
-# argv: solve --topo rc_lpf --fc 1.45k --rs 100 --rl 1M --r-part C21190 --c-part C14663 --json
+# argv: solve --topo rc_lpf --fc 1.45k --rs 100 --rl 1M --r-part C21190 --c-part C1591 --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "result": {
@@ -77,9 +77,9 @@
       "role": "R"
     },
     {
-      "lcsc": "C14663",
-      "mpn": "CC0603KRX7R9BB104",
-      "manufacturer": "YAGEO(国巨)",
+      "lcsc": "C1591",
+      "mpn": "CL10B104KB8NNNC",
+      "manufacturer": "SAMSUNG(三星)",
       "kind": "capacitor",
       "value": "100nF",
       "tolerance": "±10%",
@@ -96,25 +96,76 @@
         "dielectric": "X7R",
         "voltage_rating": "50V"
       },
-      "source": "LCSC/EasyEDA 器件库记录（YAGEO，容值/精度/额定电压/介质）；数据手册为加密 PDF，未提取页码",
-      "datasheet_url": null,
-      "datasheet_pages": [],
-      "datasheet_sha256": null,
-      "verified": "library-only",
-      "fetched_at": "2026-12-10",
-      "has_dc_bias": false,
-      "dc_bias_status": "no_machine_readable_source",
-      "dc_bias_note": "2026-12-10 核查：YAGEO 官方 specsheet PDF 无偏压数值表；Chart 页为客户端渲染的 SPA，未提供按型号的 JSON/CSV 接口；按 ADR-015 不描图、不拿同类曲线顶替",
-      "dc_bias_range": null,
-      "dc_bias_conditions": null,
-      "dc_bias_meta": null,
-      "has_esr": false,
-      "esr_status": null,
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码、p.53 测试条件；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-11",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        50.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B104KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B104KB8NNN.do",
+        "part_number_queried": "CL10B104KB8NNN",
+        "part_number_note": "订货号 CL10B104KB8NNNC 末位为包装代码；厂方网页按基本型号 CL10B104KB8NNN 索引",
+        "points": 141,
+        "voltage_range_v": [
+          0.0,
+          50.0
+        ],
+        "curve_sha256": "9785e4c9e7514d19441057174d25498265ce1619a90e166aadf1bf76a6bb6c3c",
+        "sha256_html": "e07b1a90ffaef44b17207cf01432f108de2468f988d1cd2f2decae092fcfa6e3",
+        "fetched_at": "2026-12-11",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
       "esr_note": null,
-      "esr_range": null,
-      "esr_conditions": null,
-      "esr_at_100k_ohm": null,
-      "esr_meta": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 0.23154270136911692,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B104KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B104KB8NNN.do",
+        "part_number_queried": "CL10B104KB8NNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "e5b6288340c241d3ea23ad162a5c12b090ecc0e6190d7fd93d4419a6ba5eb313",
+        "sha256_html": "fb5258258f15677a1e05da7492c9e017113423434e10fd5cdeb67d59c47bf672",
+        "fetched_at": "2026-12-11",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
       "role": "C"
     }
   ]

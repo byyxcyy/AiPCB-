@@ -76,7 +76,7 @@ _SOLVE = {
 
 _SOLVE_BOUND = {
     "rc_lpf": ["--topo", "rc_lpf", "--fc", "1.45k", "--rs", "100", "--rl", "1M",
-               "--r-part", "C21190", "--c-part", "C14663"],
+               "--r-part", "C21190", "--c-part", "C1591"],
     "divider": ["--topo", "divider", "--vin", "5", "--vout", "3.4", "--rl", "1M",
                 "--r1-part", "C23162", "--r2-part", "C25804"],
     "sallen_key": ["--topo", "sallen_key", "--fc", "1k", "--q", "0.707",
@@ -108,7 +108,7 @@ _XCHECK = {
 
 _LAYOUT = {
     "rc_lpf": ["--topo", "rc_lpf", "--fc", "1.45k", "--rs", "100", "--rl", "1M",
-               "--r-part", "C21190", "--c-part", "C14663",
+               "--r-part", "C21190", "--c-part", "C1591",
                "--page", "SNAP_PAGE", "--report", "snap_rc"],
     "divider": ["--topo", "divider", "--vin", "5", "--vout", "3.4", "--rl", "1M",
                 "--r1-part", "C23162", "--r2-part", "C25804",

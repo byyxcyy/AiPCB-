@@ -67,10 +67,10 @@ Trace 的路径解析顺序是 `EASYEDA_BIN` → `PATH` → `~/.local/bin` → `
 
 ```bash
 ./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-    --r-part C21190 --c-part C14663 --page <空页> --report first_rc     # 只出计划
+    --r-part C21190 --c-part C1591 --page <空页> --report first_rc     # 只出计划
 # 看懂计划（器件/网络/位号避让）再加 --apply：
 ./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-    --r-part C21190 --c-part C14663 --page <空页> --apply --report first_rc
+    --r-part C21190 --c-part C1591 --page <空页> --apply --report first_rc
 ./bin/trace reconcile --plan out/layout/first_rc/plan.json              # 独立复核
 ```
 
@@ -85,7 +85,7 @@ Trace 的路径解析顺序是 `EASYEDA_BIN` → `PATH` → `~/.local/bin` → `
 ./install.sh --dry-run             # 预览：将链接到哪些客户端 skills 目录（零写入）
 ./install.sh                       # 探测 claude/codex/dsh → 链接 skill → 跑 doctor
 ./bin/trace serve --port 8765      # 面板服务（前台）
-# 另一终端：导入 releases/trace-panel-0.16.0.eext，再打开
+# 另一终端：导入 releases/trace-panel-0.16.1.eext，再打开
 ./bin/trace panel
 tools/fetch_ngspice.sh             # 解包 ngspice 到 .tools/（不需要 root）
 ```
@@ -96,7 +96,7 @@ tools/fetch_ngspice.sh             # 解包 ngspice 到 .tools/（不需要 root
 
 装完仍有三件人工（安装器只打印、不代做）：导入两个 `.eext`、勾「允许外部交互」、起 daemon。
 
-## 现在的形态（v0.16.0，可跑）
+## 现在的形态（v0.16.1，可跑）
 
 ```
 trace/
@@ -116,9 +116,9 @@ trace/
 ├─ tools/snapshot_cli.py     批 A 基线快照：默认检查，--apply 重写（service/tests/snapshots/）
 ├─ data/
 │  ├─ topologies/*.json      拓扑契约：端口/变量/模型/有效域/已知问题/成熟度
-│  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线 + ESR 曲线
+│  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线 11/11 + ESR 11/11
 │  ├─ chips/opamps.json      芯片库：运放的库身份 / 角色→引脚号映射 / 库规格 / 来源
-│  └─ chips/ldos.json        芯片库：LDO 的压差/θJA/ESR 窗口（带页码与条件）
+│  └─ chips/ldos.json        芯片库：LDO 的压差/θJA/ESR 窗口 + CIN 推荐值（都带页码与条件）
 ├─ service/tracelab/
 │  ├─ units.py               1k / 4k7 / 100n / 2.2u 解析与格式化
 │  ├─ series.py              E12/E24/E96 取整与候选枚举
@@ -134,17 +134,18 @@ trace/
 │  ├─ xcheck.py              解析法 vs ngspice 对拍（AC/瞬态/工作点；可改喂画布 deck）
 │  ├─ design.py              设计网表：板内器件 / 板外边界 / 网络类型
 │  ├─ playbook.py            设计网表 → sch apply playbook（纯函数，可复现）
-│  ├─ canvas.py              easyeda CLI 薄封装（防串页、工具失败≠通过）
+│  ├─ canvas.py              easyeda CLI 薄封装（防串页、工具失败≠通过、落图后 destagger）
 │  ├─ reconcile.py           落图对账：8 条判据，画布 vs 设计网表
 │  ├─ report.py              设计报告（每数字带公式/来源/对拍/对账结论）
 │  ├─ server.py              本地 HTTP/WS（/panel /ws /api/*；旧 /solve /simulate /xcheck 保留）
 │  ├─ ws.py                  标准库 WebSocket：握手/帧/分片/ping/close（无第三方依赖）
 │  ├─ margins.py             余量榜：判据 → 归一化余量 + 每判据的警戒阈值
 │  ├─ panel.py               面板状态：求解+扫频+MC+余量+候选+溯源（复用 CLI 编排）
+│  ├─ mcp.py                 MCP stdio 服务：工具 schema 由拓扑声明生成，只转发 CLI --json
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
-│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
+│  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / mcp / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（535 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（561 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -175,7 +176,7 @@ bin/trace layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M \
 # 绑定真实料号：值原样使用，容差从参数表取，报告里写明出处
 bin/trace solve --topo rc_lpf --fc 1k --rs 100 --rl 1M --r-part C21190
 bin/trace simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --mc 300 --report bom_check
+  --r-part C21190 --c-part C1591 --mc 300 --report bom_check
 
 # LDO 稳定性（v0.14）：压差 / 结温 / 有效容值 / ESR 窗口（手册窗口，不反推相位裕度）
 bin/trace solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 \
@@ -191,6 +192,11 @@ bin/trace layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25
   --page <空页> --apply --report ldo_s6
 bin/trace reconcile --plan out/layout/ldo_s6/plan.json
 bin/trace panel --topo ldo_stability  # 第四栏：ESR(f) + 窗口 + Tj/压差刻度
+
+# LDO 的 EN 接法：vin=显式常开（默认）；ext=外部使能（EN 落成独立输入端口）
+bin/trace layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 \
+    --cout-part C15850 --cin-part C15849 --cbyp-part C1525 --en-mode ext \
+    --page <空页> --apply --report ldo_en
 
 # 参数表：列表 / 单条溯源 / 覆盖率审计 / 偏压保持率
 bin/trace params list --unknown
@@ -220,7 +226,9 @@ curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
 # 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
-bin/trace eext                        # dist/trace-panel-0.16.0.eext + sha256
+bin/trace mcp --list                  # MCP 工具清单（schema 由拓扑声明生成）
+bin/trace mcp                         # MCP stdio 服务（供 Claude/Codex/DSH 等客户端连接）
+bin/trace eext                        # dist/trace-panel-0.16.1.eext + sha256
 ./tools/make_release.sh               # 构建并复制到 releases/（含 SHA256SUMS）
 #   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
 #   之后：高级 → trace → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
@@ -236,15 +244,15 @@ bin/trace xcheck --topo rc_lpf --fc 10k --rs 10 --rl 1M \
 # 画布 deck（阶段 3.5）：读 sch connectivity + 器件 Value，
 # 生成"画布上实际是什么"的 SPICE 网表，再与模型 deck 做结构同构核对
 bin/trace deck --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --page RC_LPF_S3
+  --r-part C21190 --c-part C1591 --page RC_LPF_S3
 bin/trace deck ... --probe-export            # 顺带探测平台 sch netlist --type spice
 bin/trace xcheck --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --page RC_LPF_S3 --from-canvas --no-png
+  --r-part C21190 --c-part C1591 --page RC_LPF_S3 --from-canvas --no-png
 
 # 落图与对账（阶段 3）：需要 EasyEDA 开着 + easyeda daemon 就绪
 #   默认只出计划与 playbook，不写画布；--apply 才写，写完立刻回读对账
 bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --page RC_LPF_S3 --report s3_rc
+  --r-part C21190 --c-part C1591 --page RC_LPF_S3 --report s3_rc
 bin/trace layout ... --page RC_LPF_S3 --apply --report s3_rc
 bin/trace layout --topo divider --vin 5 --vout 3.4 --rl 1M \
   --r1-part C23162 --r2-part C25804 --page <空页> --apply --report s3_div
@@ -290,13 +298,40 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 PYTHONPATH=service python3 -m unittest service.tests.test_skill service.tests.test_install -v
 ```
 
+## MCP（v0.16.1 第 6 步：`trace mcp`）
+
+MCP 只做一件事：**把 CLI 的 `--json` 契约变成可发现的工具**。它不重算、不解析
+人类可读文本；每个工具最终执行 `python -m tracelab.cli <cmd> --json`，与你在终端
+跑的是同一条路径。
+
+```bash
+bin/trace mcp --list     # 15 个工具的 schema（由 data/topologies/*.json 的 inputs 生成）
+bin/trace mcp            # stdio 服务：一行一条 JSON-RPC（MCP 2024-11-05 传输）
+```
+
+| 工具 | 等价命令 |
+|---|---|
+| `doctor` | `trace doctor --json` |
+| `solve_<拓扑>` / `simulate_<拓扑>` / `layout_<拓扑>` | `trace solve/simulate/layout --topo <拓扑> --json` |
+| `params_bias` / `params_esr` / `params_audit` | `trace params … --json` |
+| `reconcile` | `trace reconcile --plan <plan.json> --json` |
+
+三条边界：
+
+- `layout_*` 默认 `apply=false`（只出计划）；写画布必须显式 `apply=true`，
+  与 CLI 的 `--apply` 同义，不存在"AI 顺手改图"的暗门；
+- 退出码 2（无解/参数错）**不是工具故障**：结果照常返回（`isError=false`，
+  带 `exitCode`），只有跑不起来（3 / 无 JSON / 超时）才 `isError=true`；
+- 客户端接入（Claude / Codex / DSH）：把 `bin/trace mcp` 配成 stdio MCP server 即可；
+  DSH 的 MCP 连接写法以 DSH 文档为准，本仓库不复制一份。
+
 ### Windows 入口（v0.16 第 5 步）
 
 ```bat
 bin\trace.cmd doctor --json
 bin\trace.cmd solve --topo rc_lpf --fc 1k --rs 100 --rl 1M
 bin\trace.cmd layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M ^
-    --r-part C21190 --c-part C14663 --page <空页> --apply --report s3_rc
+    --r-part C21190 --c-part C1591 --page <空页> --apply --report s3_rc
 ```
 
 - 与 `bin/trace` **同契约**：把 `service\` 放进 `PYTHONPATH` → `python -m tracelab.cli`
@@ -424,13 +459,14 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 |---|---|
 | 拓扑 | `rc_lpf`、`divider`、`sallen_key`、`ldo_stability` 四套（都已落图/对账；LDO 无 deck）；SK 只做单位增益，非线性/开关（二极管、MOS）未接 |
 | 画布 deck | 只支持两脚无源件（R/C/L），芯片需子电路模型 |
-| 偏压曲线 | 11 只电容 10 只入库；C14663（YAGEO）无结构化源，保持"未评估" |
+| 偏压曲线 | 11 只电容 11 只入库（DC bias + ESR 各 11/11）；原先缺曲线的 C14663（YAGEO）已换成同规格 Samsung C1591（v0.16.1） |
 | 偏压条件 | 只有 25℃ 典型值；温度-偏压耦合未建模，温度不符直接拒绝 |
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
-| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key / ldo_stability；不监听画布事件；分压无 MC/容差带；LDO 无 SPICE 按钮 |
+| 版式整理 | `layout --apply` 落完自动跑 `sch destagger --apply`（换方向/桩长、逐轮复验电气、恶化回滚）；LDO 页 13 个标记实测 3 → 0（v0.16.1） |
+| 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key / ldo_stability；不监听画布事件；分压无 MC/容差带；LDO 无 SPICE 按钮；LDO 第四栏含 CIN 容值（手册 NOM）与 EN 接法 |
 | 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级后必须重新导入同版 `.eext`（版本门禁） |
-| 版本 | `__version__ = 0.16.0`；扩展与服务必须同版才能开窗 |
+| 版本 | `__version__ = 0.16.1`；扩展与服务必须同版才能开窗 |
 
 ## 路线
 
@@ -439,9 +475,9 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 - [x] v0.3 阶段 2：ngspice 通路 + 解析对拍（AC/瞬态/工作点，9 条判据，含 ESL 振铃）
 - [x] v0.4 阶段 3：设计网表 → playbook → `sch apply` → 回读对账（8 条判据）
 - [x] v0.5 偏压曲线：8/9 只电容从厂商结构化数值入库（规格核对 + 双源比对 + 坐标校验）；
-  C14663（YAGEO）无结构化源，审计显式保留缺口
+  C14663（YAGEO）无结构化源，审计显式保留缺口（v0.16.1 换料后关闭）
 - [x] v0.6 补五个缺口：`--bias-v` 显式工作点、`tolerance_dist` 分布、分压落图、
-  画布 deck + `--from-canvas`、C14663 核查结论入审计（仍"未评估"）
+  画布 deck + `--from-canvas`、C14663 核查结论入审计（仍"未评估"；v0.16.1 换料关闭）
 - [x] v0.7 阶段 4：iframe 面板（余量榜 / 曲线 / 候选替换 / 溯源），去抖 180ms + 请求 id；
   服务端 calculate p50 5.0ms，浏览器内更新 43–50ms（预算 300ms）
 - [x] v0.8 最小 `.eext`：`bin/trace eext`（版本注入 + 只读白名单 + 确定性 zip）；
@@ -469,7 +505,10 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
   27 条测试：临时 HOME 下预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）、
   Windows 入口（第 5 步：`bin/trace.cmd` + `tracelab/exe.py`，31 条测试；
   **未在 Windows 实测**，只有审阅级验收）、文档收口（第 7 步：README 安装节 + 新用户走查
-  到 `layout --apply` + 版本 0.16.0 + 发布物重建）；MCP 未做；448 个测试通过
+  到 `layout --apply` + 版本 0.16.0 + 发布物重建）；448 个测试通过
+- [x] v0.16.1 欠账批：LDO 落图自动 destagger（标记 3 → 0）、CIN 容值按手册 NOM 判 warn、
+  EN 接法（`--en-mode vin|ext`）、MCP stdio 服务（`trace mcp`，schema 由声明生成）、
+  100nF 缺曲线料换成同规格 Samsung C1591（曲线 11/11）；561 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）

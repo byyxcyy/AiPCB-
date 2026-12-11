@@ -83,10 +83,10 @@ class TestPanelData(unittest.TestCase):
     def test_panel_matches_cli_numbers(self):
         args = cli.build_parser().parse_args([
             "simulate", "--topo", "rc_lpf", "--fc", "1.45k", "--rs", "100",
-            "--rl", "1M", "--r-part", "C21190", "--c-part", "C14663"])
+            "--rl", "1M", "--r-part", "C21190", "--c-part", "C1591"])
         expected, _ = cli._solve_from_args(args)
         got = panel.analyze({"topo": "rc_lpf", "fc": "1.45k", "rs": "100",
-                             "rl": "1M", "r_part": "C21190", "c_part": "C14663"})
+                             "rl": "1M", "r_part": "C21190", "c_part": "C1591"})
         self.assertAlmostEqual(got["result"]["R"], expected["R"], places=9)
         self.assertAlmostEqual(got["result"]["C"], expected["C"], places=15)
         self.assertAlmostEqual(got["result"]["fc_actual_hz"],
@@ -154,9 +154,10 @@ class TestPanelData(unittest.TestCase):
         with self.assertRaises(ValueError):
             panel.analyze({"topo": "rc_lpf", "bias_v": -1, "c_part": "C19702"})
 
-    def test_bias_without_curve_is_an_error_not_1_0(self):
+    def test_bias_outside_curve_range_is_an_error_not_1_0(self):
+        # 无曲线的料已由换料补齐；这里守"曲线不覆盖工作点 → 报错，不外推"
         with self.assertRaises(ParamError):
-            panel.analyze({"topo": "rc_lpf", "bias_v": 5, "c_part": "C14663"})
+            panel.analyze({"topo": "rc_lpf", "bias_v": 12, "c_part": "C19702"})
 
     def test_divider_margins(self):
         s = panel.analyze({"topo": "divider"})
@@ -188,11 +189,12 @@ class TestPanelData(unittest.TestCase):
         for item in c["items"]:
             self.assertLessEqual(item["err_pct"], 2.0)
 
-    def test_bias_candidates_exclude_parts_without_curve(self):
-        s = panel.analyze({"topo": "rc_lpf", "fc": "50", "bias_v": 5,
-                           "c_part": "C19702"})
+    def test_bias_candidates_exclude_parts_without_curve_coverage(self):
+        # 12V 工作点：10V 耐压的 C19702 曲线不覆盖 → 候选里排除并写明原因
+        s = panel.analyze({"topo": "rc_lpf", "fc": "50", "bias_v": 12,
+                           "c_part": "C15850"})
         excluded = {x["lcsc"] for x in s["candidates"]["excluded"]}
-        self.assertIn("C14663", excluded)
+        self.assertIn("C19702", excluded)
 
     def test_provenance_carries_sources_and_formulas(self):
         s = panel.analyze({"topo": "rc_lpf"})
@@ -407,7 +409,8 @@ class TestLdoPanel(unittest.TestCase):
     def test_margins_cover_ldo_criteria(self):
         s = panel.analyze({"topo": "ldo_stability"})
         ids = {m["id"] for m in s["margins"]}
-        self.assertEqual(ids, {"dropout", "tj", "cout", "esr_lo", "esr_hi", "cin"})
+        self.assertEqual(ids, {"dropout", "tj", "cout", "esr_lo", "esr_hi",
+                               "cin", "cin_val"})
         order = {"fail": 0, "warn": 1, "ok": 2, "info": 3}
         seq = [order[m["severity"]] for m in s["margins"]]
         self.assertEqual(seq, sorted(seq), "余量榜必须先按危险度排序")
@@ -470,7 +473,8 @@ class TestLdoPanel(unittest.TestCase):
     def test_provenance_has_ldo_formulas(self):
         s = panel.analyze({"topo": "ldo_stability"})
         labels = [f["label"] for f in s["provenance"]["formulas"]]
-        self.assertEqual(labels, ["压差", "功耗", "结温", "有效容值", "ESR 窗口"])
+        self.assertEqual(labels, ["压差", "功耗", "结温", "有效容值", "ESR 窗口",
+                                  "输入电容"])
         self.assertEqual(s["provenance"]["parts"][0]["kind"], "ldo")
 
 
@@ -560,7 +564,7 @@ class TestServer(unittest.TestCase):
 
     def test_api_analyze_ok(self):
         payload = json.dumps({"topo": "rc_lpf", "fc": "1.45k",
-                              "r_part": "C21190", "c_part": "C14663"})
+                              "r_part": "C21190", "c_part": "C1591"})
         resp, body = self._req("POST", "/api/analyze", body=payload, token=self.TOKEN)
         self.assertEqual(resp.status, 200)
         data = json.loads(body)

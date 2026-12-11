@@ -325,6 +325,18 @@ def _layout_md(lay: dict) -> list[str]:
         lines += ["", "差异："]
         for line in diff:
             lines.append(f"- {line}")
+    fix = lay.get("layout_fix") or {}
+    if fix:
+        if fix.get("error"):
+            lines += ["", f"- 版式整理: 跳过（{fix['error']}）"]
+        else:
+            moved = len(((fix.get("plan") or {}).get("moves")) or [])
+            lines += ["", f"- 版式整理: destagger 搬迁 {moved} 个标记"
+                          f"（{fix.get('rounds', 0)} 轮），marker-overlap "
+                          f"{fix.get('overlapsBefore', '?')} → "
+                          f"{fix.get('overlapsAfter', '?')}"
+                          + ("（电气项无恶化）" if not fix.get("rolledBack")
+                             else "（最近一轮已回滚）")]
     adv = lay.get("advisories") or []
     if adv:
         lines.append("")
@@ -390,6 +402,21 @@ def _ldo_md(r: dict) -> list[str]:
             cout_res = ("✅" if ok else "❌") + (
                 f" 有效值 {_g(ceff)} µF ≥ {_g(ceff_min)} µF" if ceff_min else "")
     lines.append(f"| 输出电容 | {cout_calc} | {cout_res} |")
+
+    cin_uf = r.get("cin_uf")
+    cin_nom = r.get("cin_uf_nom")
+    if cin_uf is None:
+        cin_calc, cin_res = "—", "— 未绑定输入电容"
+    else:
+        cin_calc = f"{_g(cin_uf)} µF"
+        if cin_nom is None:
+            cin_res = "— 手册未给推荐值（不可评估）"
+        elif cin_uf >= cin_nom:
+            cin_res = f"✅ ≥ 手册推荐 {_g(cin_nom)} µF（NOM）"
+        else:
+            cin_res = (f"⚠ 低于手册推荐 {_g(cin_nom)} µF（NOM）："
+                       "只影响输入瞬态/纹波，不进入稳定性判据")
+    lines.append(f"| 输入电容 | {cin_calc} | {cin_res} |")
 
     win = r.get("esr_window_ohm")
     esr = r.get("esr_ohm")

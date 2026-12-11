@@ -602,6 +602,39 @@ def for_ldo(result: dict, mc: dict | None, parts: list[dict],
                 source="工程经验：Vrated ≥ 2×Vin（与 rc_lpf 的耐压降额同一口径）",
                 details={"rated_v": rated, "vin_v": vin}))
 
+    # 6) 输入电容容值：手册推荐值（NOM）。它不是稳定性判据的一部分，
+    #    所以等级是 experience（低 → warn），缺手册值/缺绑定都标 info。
+    cin_uf = result.get("cin_uf")
+    cin_nom = result.get("cin_uf_nom")
+    if cin_uf is None:
+        out.append(_mk(
+            "cin_val", "输入电容容值", "降额", actual=None, limit=1.0,
+            direction="min", unit="µF", display="未绑定输入电容",
+            limit_display="≥ 手册推荐值", warn_frac=0.2, kind="info",
+            margin_frac=1.0, why="没有 CIN 就无法比对容值；落图也要求 CIN",
+            source="设计网表 --cin-part"))
+    elif cin_nom is None:
+        out.append(_mk(
+            "cin_val", "输入电容容值", "降额", actual=cin_uf, limit=1.0,
+            direction="min", unit="µF",
+            display=f"{cin_uf:.4g}µF（手册未给推荐值）",
+            limit_display="手册未给", warn_frac=0.2, kind="info",
+            margin_frac=1.0, why="该器件手册没有输入电容推荐值（unknown ≠ 满足）",
+            source="ldos.json cin_uf_nom"))
+    else:
+        out.append(_mk(
+            "cin_val", "输入电容容值", "降额", actual=cin_uf, limit=cin_nom,
+            direction="min", unit="µF",
+            display=f"{cin_uf:.4g}µF（手册推荐 {cin_nom:g}µF）",
+            limit_display=f"≥ {cin_nom:g}µF（手册 NOM）", warn_frac=0.2,
+            kind="experience",
+            why="手册给的是典型推荐值：低于它影响输入瞬态与纹波，"
+                "不改变 ESR 窗口判定",
+            source=result.get("part", {}).get("cin_condition") or "ldos.json cin_uf_nom",
+            details={"cin_uf": cin_uf, "cin_uf_nom": cin_nom},
+            # 经验项：只区分"达标 / 低于推荐"，不让等号落在 warn 区
+            margin_frac=1.0 if cin_uf >= cin_nom else 0.0))
+
     return _rank(out)
 
 

@@ -2,7 +2,7 @@
 # argv: params esr C15850 --freq 100k
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 C15850 CL21A106KAYNNNE @ 100000Hz: ESR = 6.407mΩ
   曲线: 300 点，100–6e+09Hz，@ 25℃ / 0Vdc / 0Vrms（|Z|_R 的 R 曲线）

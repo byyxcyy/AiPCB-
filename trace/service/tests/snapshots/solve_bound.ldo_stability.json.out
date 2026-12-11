@@ -2,7 +2,7 @@
 # argv: solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --cin-part C15849 --cbyp-part C1525 --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "result": {
@@ -49,6 +49,8 @@
       "cout_min_uf": 1.0,
       "cout_max_uf": 220.0,
       "cout_effective_min_uf": 0.5,
+      "cin_uf_nom": 1.0,
+      "cin_condition": "p.5 §6.3 Recommended Operating Conditions：CIN NOM 1µF（手册只给典型推荐值，无最小/最大值；低于它影响输入瞬态与纹波，不改变 ESR 窗口判定）",
       "esr_window_ohm": [
         0.002,
         0.5
@@ -130,6 +132,8 @@
     "cout_min_uf": 1.0,
     "cout_max_uf": 220.0,
     "cout_effective_min_uf": 0.5,
+    "cin_uf": 1.0,
+    "cin_uf_nom": 1.0,
     "esr_freq_hz": 100000.0,
     "esr_ohm": 0.006407129716976355,
     "esr_window_ohm": [
@@ -196,10 +200,11 @@
     "assumptions": [
       "ESR 取 100kHz 处的曲线值 6.41mΩ（曲线条件 25℃ / 0Vdc / 0Vrms）；手册未给 ESR 的测试频率，频点由 --esr-freq 指定（工程假设，不是厂商条件）；ESR 在 10kHz–10MHz 内 min 2.86mΩ@708kHz、max 37.6mΩ@10.07kHz（频段是工程假设，不是手册条件）；有效容值：10µF × 偏压 3.3V 保持率 0.695 = 6.955µF（曲线 @25℃，结温下的偏移未建模）",
       "ESR 频点 100kHz 是默认工程假设（手册未给测试频率）；用 --esr-freq 可以显式指定",
-      "输入电容 CIN 只进设计网表与耐压降额余量：手册推荐容值未登记为数据，容值不做判定（判据的输入 ≠ 设计的输入）"
+      "输入电容：手册推荐 1µF（NOM）；低于推荐值只判 warn，不进入稳定性判据（稳定性只看输出端）"
     ],
     "feasibility": "ok",
     "source": "analytic:headroom=Vin-Vout; Pd=(Vin-Vout)*Iout+Vin*Iq; Tj=Ta+Pd*theta_JA; stability=datasheet ESR/Cout window",
+    "en_mode": "vin",
     "cin_part": {
       "role": "CIN",
       "lcsc": "C15849",
@@ -259,6 +264,27 @@
           "pd_w": 0.8504750000000001,
           "ta_c": 25.0,
           "theta_ja": 77.7
+        }
+      },
+      {
+        "id": "cin_val",
+        "label": "输入电容容值",
+        "group": "降额",
+        "actual": 1.0,
+        "limit": 1.0,
+        "direction": "min",
+        "unit": "µF",
+        "display": "1µF（手册推荐 1µF）",
+        "limit_display": "≥ 1µF（手册 NOM）",
+        "margin_frac": 1.0,
+        "severity": "ok",
+        "kind": "experience",
+        "why": "手册给的是典型推荐值：低于它影响输入瞬态与纹波，不改变 ESR 窗口判定",
+        "source": "p.5 §6.3 Recommended Operating Conditions：CIN NOM 1µF（手册只给典型推荐值，无最小/最大值；低于它影响输入瞬态与纹波，不改变 ESR 窗口判定）",
+        "warn_frac": 0.2,
+        "details": {
+          "cin_uf": 1.0,
+          "cin_uf_nom": 1.0
         }
       },
       {

@@ -556,7 +556,9 @@ def sallen_key_design(result: dict, *,
 LDO_BASE_NET = {"vin": "VIN", "vout": "VOUT", "gnd": "GND"}
 
 # 网络 → 类型：LDO 的三条网络都是电源轨/地，画成端口符号语义不对
-LDO_NET_KIND = {"VIN": "power", "VOUT": "power", "GND": "ground"}
+LDO_NET_KIND = {"VIN": "power", "VOUT": "power", "GND": "ground",
+                # 外部使能：EN 是板上的一条数字输入，画成输入端口
+                "EN": "port_in"}
 
 
 def ldo_design(result: dict, *,
@@ -623,6 +625,17 @@ def ldo_design(result: dict, *,
             f"{chip.get('mpn')} 的引脚角色 {unassigned} 没有网络归属："
             "每个脚都必须落到一条网络上（ADR-031）")
 
+    # EN 接法：vin = 显式常开（芯片库 defaultStraps 的默认设计）；
+    # ext = 外部使能，EN 单独成一条输入端口网络，不再借 VIN。
+    en_mode = str(result.get("en_mode") or "vin")
+    if en_mode not in ("vin", "ext"):
+        raise DesignError(f"EN 接法 {en_mode!r} 非法：只能是 vin / ext")
+    if "en" in pins:
+        if en_mode == "ext":
+            role_net["en"] = "EN"
+        else:
+            role_net.setdefault("en", "VIN")
+
     # 每颗无源件的两个脚落在哪两条网络上（CIN 输入侧、COUT/CBYP 输出侧）
     caps = [("CIN", "VIN"), ("COUT", "VOUT"), ("CBYP", "VOUT")]
     needed = ["U"]
@@ -686,19 +699,26 @@ def ldo_design(result: dict, *,
         members["GND"].append(f"{p.ref}.2")
 
     nets = [Net(name, LDO_NET_KIND[name], tuple(members[name]))
-            for name in ("VIN", "VOUT", "GND")]
+            for name in ("VIN", "VOUT", "GND", "EN") if name in members and members[name]]
 
     out_notes = list(notes or [])
     out_notes.append(
         f"{chip.get('mpn')}：{count} 脚全部有归属（"
         + "、".join(f"{role}={','.join(pins[role])}" for role in sorted(pins))
-        + "）；SNS→VOUT、EP→GND 是手册要求，EN→VIN 是设计默认（常开）")
+        + "）；SNS→VOUT、EP→GND 是手册要求"
+        + ("，EN→VIN 是设计默认（常开）" if en_mode == "vin" else
+           "，EN→外部端口 EN（外部使能）"))
     out_notes.append(
         "本拓扑**没有 deck**：LDO 的判定是直流工作点 + 手册窗口，没有 AC/瞬态网表；"
         "同源核对是「值 + 引脚映射」，不是网表对拍")
     out_notes.append(
         "CIN 只落图、不进稳定性判据（唯一判据是耐压 ≥2×Vin）；"
         "CBYP 只落图，不进模型")
-    if any(role_net.get(r) == "VIN" for r in ("en",)):
-        out_notes.append("EN 绑 VIN = 显式常开；外部使能控制本版不做")
+    if "en" in pins:
+        if en_mode == "vin":
+            out_notes.append("EN 绑 VIN = 显式常开（--en-mode vin，默认）")
+        else:
+            out_notes.append(
+                "EN 接外部端口 EN（--en-mode ext）：使能由上电时序/外部逻辑驱动，"
+                "本设计不含上拉/分压/延时电路；悬空即关闭输出")
     return Design("ldo_stability", parts, [], nets, out_notes)

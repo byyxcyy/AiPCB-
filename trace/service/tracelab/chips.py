@@ -244,6 +244,10 @@ class LdoChip:
     cout_min_uf: float | None
     cout_max_uf: float | None
     cout_effective_min_uf: float | None
+    #: 手册推荐的输入电容（NOM）。手册只给典型值时它就是"推荐值"，
+    #: 不是最小值——低于它只判 warn（影响瞬态/纹波），不影响 ESR 窗口判定。
+    cin_uf_nom: float | None
+    cin_condition: str
     esr_min_ohm: float | None
     esr_max_ohm: float | None
     esr_frequency_hz: float | None
@@ -321,6 +325,8 @@ class LdoChip:
             "tj_max_c": self.tj_max_c, "tj_min_c": self.tj_min_c,
             "cout_min_uf": self.cout_min_uf, "cout_max_uf": self.cout_max_uf,
             "cout_effective_min_uf": self.cout_effective_min_uf,
+            "cin_uf_nom": self.cin_uf_nom,
+            "cin_condition": self.cin_condition,
             "esr_window_ohm": list(self.esr_window) if self.esr_window else None,
             "esr_frequency_hz": self.esr_frequency_hz,
             "stability_condition": self.stability_condition,
@@ -476,6 +482,13 @@ def _validate_ldo(data: dict, where: str) -> LdoChip:
         if not cond:
             raise ChipError(f"{where} 有 ESR 窗口但缺 stability_condition（条件不可比）")
 
+    cin_nom = _opt_num(data, "cin_uf_nom", where)
+    cin_cond = str(data.get("cin_condition") or "").strip()
+    if cin_nom is not None and not cin_cond:
+        raise ChipError(
+            f"{where} 有 cin_uf_nom 但缺 cin_condition："
+            "没有页码/测试条件的推荐值不可追溯（ADR-015 同一把尺子）")
+
     return LdoChip(
         lcsc=lcsc,
         mpn=_require_str(data, "mpn", where),
@@ -496,6 +509,7 @@ def _validate_ldo(data: dict, where: str) -> LdoChip:
         cout_min_uf=_opt_num(data, "cout_min_uf", where),
         cout_max_uf=_opt_num(data, "cout_max_uf", where),
         cout_effective_min_uf=_opt_num(data, "cout_effective_min_uf", where),
+        cin_uf_nom=cin_nom, cin_condition=cin_cond,
         esr_min_ohm=esr_min, esr_max_ohm=esr_max,
         esr_frequency_hz=_opt_num(data, "esr_frequency_hz", where),
         stability_condition=str(data.get("stability_condition") or "").strip(),

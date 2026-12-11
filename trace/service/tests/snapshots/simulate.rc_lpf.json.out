@@ -2,7 +2,7 @@
 # argv: simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --points 11 --mc 50 --no-png --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "solve": {

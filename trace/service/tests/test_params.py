@@ -103,7 +103,7 @@ class TestComparability(unittest.TestCase):
         table = ParamTable()
         # 都是 100nF，但 0402/16V 与 0603/50V：条件不同，不可横比
         with self.assertRaises(ParamError):
-            table.assert_comparable("C1525", "C14663")
+            table.assert_comparable("C1525", "C1591")
 
     def test_different_value_raises(self):
         table = ParamTable()
@@ -162,7 +162,7 @@ class TestBiasCurve(unittest.TestCase):
     def test_every_collected_curve_is_traceable(self):
         table = ParamTable()
         with_curve = [r for r in table.records.values() if r.has_dc_bias]
-        self.assertEqual(len(with_curve), 10, "10 只三星电容应有曲线")
+        self.assertEqual(len(with_curve), 11, "11 只电容都应有厂商曲线")
         for rec in with_curve:
             meta = rec.dc_bias_meta
             self.assertTrue(meta.get("source_url"), rec.lcsc)
@@ -251,17 +251,17 @@ class TestAudit(unittest.TestCase):
         self.assertTrue(au["ok"], au["hard"])
         self.assertGreaterEqual(au["coverage"]["known_pct"], 0.80)
 
-    def test_missing_curve_is_flagged(self):
+    def test_curve_gap_is_closed(self):
+        # 2026-12-11 欠账批：C14663（YAGEO，无厂商机读曲线）已换成同规格
+        # Samsung C1591；现在电容的偏压曲线 11/11，不再有显式缺口。
         au = ParamTable().audit()
-        # 唯一还缺曲线的电容：跨厂商的 100nF（YAGEO），仍是显式缺口
-        self.assertTrue(any("C14663" in w and "偏压曲线" in w for w in au["warn"]))
-        # 已采集的不许再被当成缺口
-        self.assertFalse(any("C15850" in w and "偏压曲线" in w for w in au["warn"]))
+        self.assertFalse(any("偏压曲线" in w for w in au["warn"]))
+        self.assertFalse(any("缺 ESR 曲线" in w for w in au["warn"]))
 
     def test_bias_coverage_in_stats(self):
         st = ParamTable().stats()
         self.assertEqual(st["capacitors"], 11)
-        self.assertEqual(st["with_dc_bias"], 10)
+        self.assertEqual(st["with_dc_bias"], 11)
 
     def test_missing_source_is_hard(self):
         path = _write_table([_base(source=None)])
@@ -297,7 +297,7 @@ class TestProvenance(unittest.TestCase):
 
     def test_numeric_value_from_specs(self):
         self.assertAlmostEqual(ParamTable().require("C21190").numeric_value(), 1000)
-        self.assertAlmostEqual(ParamTable().require("C14663").numeric_value(), 1e-7)
+        self.assertAlmostEqual(ParamTable().require("C1591").numeric_value(), 1e-7)
 
 
 class TestFixedPartSolve(unittest.TestCase):

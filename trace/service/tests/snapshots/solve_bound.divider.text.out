@@ -2,7 +2,7 @@
 # argv: solve --topo divider --vin 5 --vout 3.4 --rl 1M --r1-part C23162 --r2-part C25804
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: divider
   绑定 R1 = C23162 0603WAF4701T5E（4.7kΩ，±1%）

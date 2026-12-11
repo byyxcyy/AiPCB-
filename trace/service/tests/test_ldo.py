@@ -86,13 +86,13 @@ def _ldo_record(**over):
 
 
 class TestEsrCurves(unittest.TestCase):
-    def test_real_table_has_esr_for_samsung_caps(self):
+    def test_real_table_has_esr_for_all_caps(self):
         table = ParamTable()
         st = table.stats()
-        self.assertEqual(st["with_esr"], 10)
-        # 唯一缺口仍是跨厂商的 C14663
-        self.assertFalse(table.require("C14663").has_esr)
-        self.assertIn("缺 ESR 曲线", "\n".join(table.audit()["warn"]))
+        self.assertEqual(st["with_esr"], 11)
+        # 2026-12-11：换掉无曲线源的那颗后，所有电容都有 ESR 曲线
+        self.assertTrue(table.require("C1591").has_esr)
+        self.assertNotIn("缺 ESR 曲线", "\n".join(table.audit()["warn"]))
 
     def test_esr_at_100k_matches_vendor_curve(self):
         rec = ParamTable().require("C15850")
@@ -336,7 +336,42 @@ class TestLdoAnalyze(unittest.TestCase):
         self.assertAlmostEqual(result["cout_eff_uf"], 6.9546, delta=1e-3)
         self.assertEqual(result["stability"], "pass")
         # 5 条原有 + 1 条输入电容耐压（未绑定 → info）
-        self.assertEqual(len(result["margins"]), 6)
+        # + 1 条输入电容容值（未绑定 → info，2026-12-11 欠账批）
+        self.assertEqual(len(result["margins"]), 7)
+
+    def test_cin_below_datasheet_recommendation_warns(self):
+        """手册 NOM 1µF：绑 100nF 要出 warn，但不升级成 infeasible。"""
+        result, _ = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,
+                                cout_part="C15850", cin_part="C1525")
+        self.assertAlmostEqual(result["cin_uf"], 0.1, places=9)
+        self.assertEqual(result["cin_uf_nom"], 1.0)
+        self.assertEqual(result["feasibility"], "warn")
+        self.assertTrue(any("低于手册推荐值" in w for w in result["warnings"]))
+        row = next(m for m in result["margins"] if m["id"] == "cin_val")
+        self.assertEqual(row["severity"], "warn")
+        self.assertIn("1µF", row["limit_display"])
+
+    def test_cin_at_recommendation_is_ok(self):
+        result, _ = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,
+                                cout_part="C15850", cin_part="C15849")
+        row = next(m for m in result["margins"] if m["id"] == "cin_val")
+        self.assertEqual(row["severity"], "ok")
+        self.assertFalse(any("低于手册推荐值" in w for w in result["warnings"]))
+
+    def test_ams1117_has_no_cin_recommendation(self):
+        result, _ = ldo.analyze(part="C2891839", vin=5, iout=0.2, ta=25,
+                                cout_part="C15850", cin_part="C15849")
+        row = next(m for m in result["margins"] if m["id"] == "cin_val")
+        self.assertEqual(row["kind"], "info")
+        self.assertIn("手册未给", row["display"])
+
+    def test_en_mode_ext_marks_result_and_requires_en_pin(self):
+        result, _ = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,
+                                cout_part="C15850", en_mode="ext")
+        self.assertEqual(result["en_mode"], "ext")
+        with self.assertRaises(ParamError):
+            ldo.analyze(part="C2891839", vin=5, iout=0.2, ta=25,
+                        cout_part="C15850", en_mode="ext")
 
     def test_esr_frequency_assumption_is_recorded(self):
         result, _ = ldo.analyze(part="C2867572", vin=5, iout=0.5, ta=25,

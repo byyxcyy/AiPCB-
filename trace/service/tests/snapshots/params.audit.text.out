@@ -2,12 +2,12 @@
 # argv: params audit
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 参数表: <REPO>/data/params/params.json
   条数 24；已知容差 20 (83.3%)，硬阈值 80%
   有容差语义 20 条，已知 20 (100.0%)
-  来源+日期 24/24；手册页码 20/24；显式分布 20/24
+  来源+日期 24/24；手册页码 21/24；显式分布 20/24
   - capacitor  11/11
   - crystal    1/1
   - diode      0/2
@@ -16,9 +16,6 @@
   - resistor   7/7
 
 ⚠ 已知缺口（显式列出，不静默通过）：
-  - C14663: 无手册页码（LCSC 链接的 PDF 为加密文档，无法解析文本；仅器件库记录可用）
-  - C14663（100nF）: 缺偏压曲线，偏压降容未评估；2026-12-10 核查：YAGEO 官方 specsheet PDF 无偏压数值表；Chart 页为客户端渲染的 SPA，未提供按型号的 JSON/CSV 接口；按 ADR-015 不描图、不拿同类曲线顶替
-  - C14663（100nF）: 缺 ESR 曲线，LDO 稳定性不可评估
   - C26409（100pF）: ESR 曲线从 1e+08Hz 起，100kHz 处的 ESR 不可评估
   - C284871: 无手册页码（扫描版 PDF，textPages=0）
   - C98224: 无手册页码（扫描版 PDF，textPages=0）

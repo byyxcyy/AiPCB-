@@ -2,10 +2,10 @@
 # argv: 
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 ✓ python                         3.14.8
-✓ trace                          0.16.0
+✓ trace                          0.16.1
 ✓ topologies/rc_lpf.json         present
 ✓ topologies/divider.json        present
 ✓ topologies/sallen_key.json     present

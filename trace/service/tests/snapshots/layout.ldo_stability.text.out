@@ -2,7 +2,7 @@
 # argv: layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --cin-part C15849 --cbyp-part C1525 --page SNAP_PAGE --report snap_ldo
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: ldo_stability  页面: PAGE-SNAPSHOT
 设计网表: 4 器件 / 3 网络 / 0 个板外边界
@@ -19,5 +19,5 @@ plan: <OUT>/layout/snap_ldo/plan.json
   ⚠ TLV76733DRVT：7 脚全部有归属（en=4、ep=7、gnd=3,5、sns=2、vin=6、vout=1）；SNS→VOUT、EP→GND 是手册要求，EN→VIN 是设计默认（常开）
   ⚠ 本拓扑**没有 deck**：LDO 的判定是直流工作点 + 手册窗口，没有 AC/瞬态网表；同源核对是「值 + 引脚映射」，不是网表对拍
   ⚠ CIN 只落图、不进稳定性判据（唯一判据是耐压 ≥2×Vin）；CBYP 只落图，不进模型
-  ⚠ EN 绑 VIN = 显式常开；外部使能控制本版不做
+  ⚠ EN 绑 VIN = 显式常开（--en-mode vin，默认）
 未写画布：加 --apply 才落图（先看计划，同意后再写）

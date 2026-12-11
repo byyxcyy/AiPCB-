@@ -1,6 +1,6 @@
 {
   "schema": "trace.snapshots/1",
-  "generated_by": "trace 0.16.0",
+  "generated_by": "trace 0.16.1",
   "cases": {
     "doctor.full.json": {
       "name": "doctor.full.json",
@@ -9,7 +9,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "doctor.full.text": {
@@ -19,7 +19,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "doctor.no_canvas.json": {
@@ -29,7 +29,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "doctor.no_canvas.text": {
@@ -39,7 +39,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "layout.divider.text": {
@@ -67,7 +67,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "layout.ldo_stability.text": {
@@ -99,7 +99,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "layout.rc_lpf.text": {
@@ -118,7 +118,7 @@
         "--r-part",
         "C21190",
         "--c-part",
-        "C14663",
+        "C1591",
         "--page",
         "SNAP_PAGE",
         "--report",
@@ -127,7 +127,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "layout.sallen_key.text": {
@@ -165,7 +165,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "params.audit.text": {
@@ -178,7 +178,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "params.bias.text": {
@@ -194,7 +194,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "params.esr.text": {
@@ -210,7 +210,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "report.rc_lpf.text": {
@@ -237,7 +237,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       },
       "artifacts": [
         "snap_rc.json",
@@ -263,7 +263,7 @@
       "exit": 2,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "simulate.ldo_stability.refused": {
@@ -287,7 +287,7 @@
       "exit": 2,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "simulate.rc_lpf.json": {
@@ -313,7 +313,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "simulate.rc_lpf.text": {
@@ -338,7 +338,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "simulate.sallen_key.json": {
@@ -368,7 +368,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "simulate.sallen_key.text": {
@@ -397,7 +397,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.divider.json": {
@@ -420,7 +420,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.divider.text": {
@@ -442,7 +442,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.ldo_stability.json": {
@@ -467,7 +467,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.ldo_stability.text": {
@@ -491,7 +491,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.rc_lpf.json": {
@@ -512,7 +512,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.rc_lpf.text": {
@@ -532,7 +532,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.sallen_key.json": {
@@ -557,7 +557,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve.sallen_key.text": {
@@ -581,7 +581,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.divider.json": {
@@ -606,7 +606,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.divider.text": {
@@ -630,7 +630,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.ldo_stability.json": {
@@ -659,7 +659,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.ldo_stability.text": {
@@ -687,7 +687,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.rc_lpf.json": {
@@ -706,13 +706,13 @@
         "--r-part",
         "C21190",
         "--c-part",
-        "C14663",
+        "C1591",
         "--json"
       ],
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.rc_lpf.text": {
@@ -731,12 +731,12 @@
         "--r-part",
         "C21190",
         "--c-part",
-        "C14663"
+        "C1591"
       ],
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.sallen_key.json": {
@@ -771,7 +771,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "solve_bound.sallen_key.text": {
@@ -805,7 +805,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "xcheck.divider.text": {
@@ -828,7 +828,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0",
+        "trace": "0.16.1",
         "ngspice": "ngspice-47"
       }
     },
@@ -853,7 +853,7 @@
       "exit": 2,
       "stream": "stderr",
       "env": {
-        "trace": "0.16.0"
+        "trace": "0.16.1"
       }
     },
     "xcheck.rc_lpf.text": {
@@ -876,7 +876,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0",
+        "trace": "0.16.1",
         "ngspice": "ngspice-47"
       }
     },
@@ -904,7 +904,7 @@
       "exit": 0,
       "stream": "stdout",
       "env": {
-        "trace": "0.16.0",
+        "trace": "0.16.1",
         "ngspice": "ngspice-47"
       }
     }

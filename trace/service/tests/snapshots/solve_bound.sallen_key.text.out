@@ -2,7 +2,7 @@
 # argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 --opamp-part C398358
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: sallen_key
   绑定 R1 = C23008 0603WAF3402T5E（34kΩ，±1%）

@@ -41,14 +41,20 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
             cout_part: str | None = None,
             cin_part: str | None = None,
             cbyp_part: str | None = None,
+            en_mode: str = "vin",
             esr_freq_hz: float = DEFAULT_ESR_FREQ_HZ,
             esr_freq_explicit: bool = False) -> tuple[dict, list[dict]]:
     """返回 (结果 dict, 参数出处的 parts)。缺数据不猜：写清不可评估的原因。"""
     if not part:
         raise ParamError("--part 必填：LDO 必须绑定芯片库里的型号")
+    if en_mode not in ("vin", "ext"):
+        raise ParamError(f"--en-mode 只能是 vin / ext（收到 {en_mode!r}）")
     chip = LdoTable().require(part)
     parts: list[dict] = [chip.provenance(role="U")]
     p = chip.to_dict()
+    if en_mode == "ext" and not (p.get("pins") or {}).get("en"):
+        raise ParamError(
+            f"{p.get('mpn')} 的符号没有 EN 脚：--en-mode ext 只对带使能脚的器件成立")
 
     cout_uf = None
     cout_eff = None
@@ -59,9 +65,10 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
     # 只落图、不进判据的两颗电容（CIN 落图必填，CBYP 可选）。
     # 它们必须先进 parts：设计网表要拿他们的 LCSC/库身份，报告也要出处。
     cin_rec = cbyp_rec = None
+    cin_uf = None
     table = ParamTable()      # 一张表读一次：面板一次请求里最多三颗电容
     if cin_part:
-        cin_rec, _cin_uf = _capacitor(cin_part, "输入电容", table)
+        cin_rec, cin_uf = _capacitor(cin_part, "输入电容", table)
         parts.append(cin_rec.provenance(role="CIN"))
 
     if cout_part:
@@ -116,10 +123,12 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
     res = ldo_stability.solve(
         part=p, vin=vin, iout=iout, ta=ta,
         cout_uf=cout_uf, cout_eff_uf=cout_eff,
+        cin_uf=cin_uf,
         esr_ohm=esr, esr_freq_hz=esr_freq_hz,
         esr_band=band, esr_note="；".join(notes) if notes else "")
 
     result = res.to_dict()
+    result["en_mode"] = en_mode
     # 设计网表要的是"落哪颗"，不是"判哪颗"：CIN/CBYP 的数值与耐压在这里显式给出，
     # 让设计层不必回头读参数表（也就不会与判定用的那颗不一致）。
     result["cin_part"] = _cap_info(cin_rec, "CIN") if cin_rec else None
@@ -132,9 +141,14 @@ def analyze(*, part: str, vin: float, iout: float, ta: float,
             f"ESR 频点 {esr_freq_hz/1e3:.4g}kHz 是默认工程假设（手册未给测试频率）；"
             "用 --esr-freq 可以显式指定")
     if cin_rec is not None:
-        result["assumptions"].append(
-            "输入电容 CIN 只进设计网表与耐压降额余量：手册推荐容值未登记为数据，"
-            "容值不做判定（判据的输入 ≠ 设计的输入）")
+        if p.get("cin_uf_nom") is not None:
+            result["assumptions"].append(
+                f"输入电容：手册推荐 {float(p['cin_uf_nom']):g}µF（NOM）；"
+                "低于推荐值只判 warn，不进入稳定性判据（稳定性只看输出端）")
+        else:
+            result["assumptions"].append(
+                "输入电容 CIN 只进设计网表与耐压降额余量：该器件手册没有推荐容值，"
+                "容值不判（unknown ≠ 满足）")
     return result, parts
 
 

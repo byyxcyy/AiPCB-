@@ -3,7 +3,7 @@
 # exit: 0
 # stream: stdout
 # env: ngspice=ngspice-47
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 引擎: ngspice-47  <NGSPICE>（仓库自带 .tools（tools/fetch_ngspice.sh 解包））
 网表: <OUT>/spice/xcheck_sallen_key/sallen_key.cir

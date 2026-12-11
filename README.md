@@ -11,28 +11,31 @@
 | `trace/` | 可运行实现（产品名 **Trace**）：求解器 + 容差/Monte Carlo + ngspice 对拍 + 落图对账 + 可审计报告 + 本地服务 + `.eext` 面板 |
 | `trace/releases/` | 随仓库发布的扩展包 `trace-panel-<版本>.eext` + `SHA256SUMS` |
 
-## 现在做到哪了（v0.16.0，2026-12-11）
+## 现在做到哪了（v0.16.1，2026-12-11）
 
 - **求解**：RC 低通、电阻分压、Sallen-Key（含 `--q`、四元件/运放真实料绑定）、
   LDO 稳定性（压差/结温/ESR 窗口）；E12/E24/E96 取整、无解诊断、含源/负载阻抗的真实 fc/增益
-- **数据**：24 条参数表（容差 20/20 有语义；20 条声明分布），11 只电容中 10 只有厂商偏压曲线与 ESR(f)
+- **数据**：24 条参数表（容差 20/20 有语义；20 条声明分布），11 只电容全部有厂商偏压曲线与 ESR(f)（11/11）
 - **仿真**：解析 vs ngspice 对拍（AC/OP/瞬态 9 条判据）；16 角包络 + MC（fc/Q 双分布）
 - **落图**：设计网表 → playbook → `sch apply` → 回读对账（8 条判据）；
   rc_lpf / divider / sallen_key / ldo_stability 均在真实画布跑通
 - **面板**：`/panel/` 三/四栏（输入/曲线/余量榜+候选+溯源），覆盖四个拓扑
 - **AI 接入**：`doctor --json`（`trace.doctor/1`）、`EASYEDA_BIN` 路径解析、`SKILL.md`、
   `install.sh` / `install.ps1`、Windows 入口 `bin\trace.cmd`
-  （**未在 Windows 实测**，只做审阅级验收；真机补验按下不表，等主流程跑通再验）；
-  MCP 延后
+  （**未在 Windows 实测**，只做审阅级验收；真机补验按下不表，等主流程跑通再验）、
+  **MCP**（`trace mcp`，stdio，15 个工具，schema 由拓扑声明生成）
 - **文档收口（v0.16 第 7 步）**：README 安装节（六件事 + 两个 `.eext` 的区别）+
   新用户走查到 `layout --apply`（空页 `DOC_S7`，8 条判据全过）+ 4 条文档契约测试；
-  版本 **0.16.0**，发布物 `trace-panel-0.16.0.eext` 重建
+  版本 **0.16.1**，发布物 `trace-panel-0.16.1.eext` 重建
 - **扩展**：最小 `.eext`（面板内嵌同源 + 版本门禁 + 只读白名单 + 确定性 zip），
-  发布物进 `releases/`（当前 `trace-panel-0.16.0.eext`）
-- **拓扑声明化（v0.17 批 A 第 0–3 步，版本仍 0.16.0）**：拓扑 = 声明 + 模块；四份声明写全
+  发布物进 `releases/`（当前 `trace-panel-0.16.1.eext`）
+- **欠账批（v0.16.1）**：LDO 落图自动 destagger（`LDO_S6` 实测 3 → 0，8 条对账不变）、
+  CIN 容值按手册 NOM 判 warn、EN 接法 `--en-mode vin|ext`、MCP、100nF 缺曲线料换成
+  同规格 Samsung C1591（偏压/ESR 曲线 11/11）
+- **拓扑声明化（v0.17 批 A 第 0–3 步，版本仍 0.16.1）**：拓扑 = 声明 + 模块；四份声明写全
   `inputs`/`outputs`/`parts`/`circuit`/`capabilities`，9 项能力与适配器逐项核对；CLI 与面板
   尚未由声明生成（A4/B1），38 条 CLI 快照仍逐字不变
-- **测试**：535 个；`./tools/panel_smoke.js` 做无浏览器渲染回归
+- **测试**：561 个；`./tools/panel_smoke.js` 做无浏览器渲染回归
 
 ## 安装（从零开始，30 分钟内落到画布）
 
@@ -48,7 +51,7 @@ cd AiPCB/trace
 
 落图/对账还需要 easyeda-agent 的 CLI + daemon + **EDA Agent Connector** `.eext`
 （首次导入与勾「允许外部交互」必须人工）；浮窗面板要导入
-`releases/trace-panel-0.16.0.eext`。步骤以
+`releases/trace-panel-0.16.1.eext`。步骤以
 [easyeda-agent](https://github.com/zhoushoujianwork/easyeda-agent) 的
 `references/environment-setup.md` 为准，本仓库不复述。
 

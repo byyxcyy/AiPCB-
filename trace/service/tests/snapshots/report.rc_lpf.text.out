@@ -2,7 +2,7 @@
 # argv: simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --points 11 --mc 50 --no-png --report snap_rc
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: rc_lpf  R=4.75kΩ C=33nF
   容差 R ±1% ← 默认值（未绑定器件，非参数表）

@@ -115,7 +115,12 @@ class TestBiasAssessment(unittest.TestCase):
         self.assertIsNotNone(ass["source_url"])
 
     def test_missing_curve_is_not_one(self):
-        ass = ParamTable().require("C14663").dc_bias_assessment(3.3)
+        # 参数表里已经没有"无曲线"的电容（2026-12-11 换料补齐），
+        # 用一条合成记录守住"未采集 ≠ 1.0"的语义。
+        from tracelab.params import ParamRecord
+        rec = ParamRecord(lcsc="C0", mpn="X", kind="capacitor",
+                          value="100nF", dc_bias=None)
+        ass = rec.dc_bias_assessment(3.3)
         self.assertIsNone(ass["factor"])
         self.assertIn("未采集", ass["status"])
 
@@ -180,9 +185,11 @@ class TestOperatingPointCLI(unittest.TestCase):
         with self.assertRaises(ParamError):
             cli._resolve_bias(self._args(bias_v=5.0), [])
 
-    def test_bias_on_capacitor_without_curve_errors(self):
+    def test_bias_outside_curve_range_errors(self):
+        # 曲线只到 10V：12V 不可评估，不按 1.0 外推（C19702 现在是唯一
+        # 一个"曲线有边界"的常用料；无曲线的料已由换料补齐）
         with self.assertRaises(ParamError) as ctx:
-            cli._resolve_bias(self._args(bias_v=5.0), [{"role": "C", "lcsc": "C14663"}])
+            cli._resolve_bias(self._args(bias_v=12.0), [{"role": "C", "lcsc": "C19702"}])
         self.assertIn("不可评估", str(ctx.exception))
 
     def test_temperature_without_resistor_errors(self):

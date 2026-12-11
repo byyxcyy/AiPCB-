@@ -25,7 +25,7 @@ from .topologies.sallen_key_lpf import fc3_of as sk_fc3, q_of as sk_q
 
 DEFAULT_RC = {
     "fc": "1.45k", "rs": "100", "rl": "1M",
-    "r_part": "C21190", "c_part": "C14663",
+    "r_part": "C21190", "c_part": "C1591",
     "bias_v": None, "temp": None,
 }
 DEFAULT_DIVIDER = {
@@ -47,7 +47,7 @@ DEFAULT_LDO = {
     "vin": "5", "iout": "0.5", "ta": "25",
     "part": "C2867572", "cout_part": "C15850",
     "cin_part": "C15849", "cbyp_part": "C1525",
-    "esr_freq": "",
+    "en_mode": "vin", "esr_freq": "",
 }
 
 # 每个拓扑的容差角色（SK 四颗各自有容差，不能用一个 ±1%/±10% 代表整张图）
@@ -125,7 +125,8 @@ def _norm(payload: dict) -> dict:
             base[k] = payload[k]
     # 允许显式清空可选绑定
     for k in ("r_part", "c_part", "r1_part", "r2_part", "c1_part", "c2_part",
-              "opamp_part", "part", "cout_part", "cin_part", "cbyp_part"):
+              "opamp_part", "part", "cout_part", "cin_part", "cbyp_part",
+              "en_mode"):
         if k in payload and payload[k] in (None, ""):
             base[k] = None
     for k in ("bias_v", "temp", "vout_pk"):
@@ -152,6 +153,9 @@ def _norm(payload: dict) -> dict:
                 raise ValueError(f"LDO 需要 {label}（工作点决定压差与结温）")
         if not base.get("part"):
             raise ValueError("LDO 必须绑定芯片库型号（--part）")
+        mode = str(base.get("en_mode") or "vin")
+        if mode not in ("vin", "ext"):
+            raise ValueError("EN 接法只支持 vin（常开）/ ext（外部使能）")
     if topo == "sallen_key":
         # SK 不接偏压：工作点要逐颗给，单个 --bias-v 表达不了（ADR-024）
         if base.get("bias_v") is not None:
@@ -188,6 +192,7 @@ def _namespace(spec: dict) -> SimpleNamespace:
         # LDO：芯片库型号 + 三颗电容 + ESR 频点（空 = 默认 100k，标为假设）
         part=spec.get("part"), cout_part=spec.get("cout_part"),
         cin_part=spec.get("cin_part"), cbyp_part=spec.get("cbyp_part"),
+        en_mode=spec.get("en_mode"),
         iout=spec.get("iout"), ta=spec.get("ta"),
         esr_freq=spec.get("esr_freq") or None,
     )
@@ -437,6 +442,15 @@ def _formulas(result: dict, spec: dict) -> list[dict]:
         ]
     if spec["topo"] == "ldo_stability":
         win = result.get("esr_window_ohm")
+        cin_uf = result.get("cin_uf")
+        cin_nom = result.get("cin_uf_nom")
+        if cin_uf is None:
+            cin_sub, cin_val = "未绑定 CIN", "—"
+        elif cin_nom is None:
+            cin_sub, cin_val = f"{cin_uf:.4g} µF；手册未给推荐值", "—"
+        else:
+            cin_sub = f"{cin_uf:.4g} µF；推荐 {cin_nom:g} µF"
+            cin_val = "✅" if cin_uf >= cin_nom else "⚠ 低于推荐"
         return [
             {"label": "压差",
              "expr": "headroom = Vin − Vout；要求 ≥ Vdo(Iout)",
@@ -467,6 +481,10 @@ def _formulas(result: dict, spec: dict) -> list[dict]:
                              f"[{win[0]*1e3:g}, {win[1]*1e3:g}] mΩ" if win else "手册未给窗口"),
              "value": (f"{result['esr_ohm']*1e3:.4g} mΩ"
                        if result.get("esr_ohm") is not None else "不可评估")},
+            {"label": "输入电容",
+             "expr": "CIN ≥ 手册推荐值（NOM，经验项）",
+             "substituted": cin_sub,
+             "value": cin_val},
         ]
 
     R1, R2 = result["R1"], result["R2"]

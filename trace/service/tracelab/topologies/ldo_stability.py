@@ -55,6 +55,8 @@ class LdoResult:
     cout_min_uf: float | None
     cout_max_uf: float | None
     cout_effective_min_uf: float | None
+    cin_uf: float | None
+    cin_uf_nom: float | None
     esr_freq_hz: float
     esr_ohm: float | None
     esr_window: tuple[float, float] | None
@@ -117,6 +119,8 @@ class LdoResult:
             "cout_min_uf": self.cout_min_uf,
             "cout_max_uf": self.cout_max_uf,
             "cout_effective_min_uf": self.cout_effective_min_uf,
+            "cin_uf": self.cin_uf,
+            "cin_uf_nom": self.cin_uf_nom,
             "esr_freq_hz": self.esr_freq_hz,
             "esr_ohm": self.esr_ohm,
             "esr_window_ohm": list(self.esr_window) if self.esr_window else None,
@@ -136,6 +140,7 @@ class LdoResult:
 
 def solve(*, part: dict, vin: float, iout: float, ta: float,
           cout_uf: float | None = None, cout_eff_uf: float | None = None,
+          cin_uf: float | None = None,
           esr_ohm: float | None = None, esr_freq_hz: float = 1e5,
           esr_band: dict | None = None, esr_note: str = "") -> LdoResult:
     """给工作点，判定压差/结温/稳定性。
@@ -212,6 +217,16 @@ def solve(*, part: dict, vin: float, iout: float, ta: float,
                 f"输出电容 {cout_uf:.3g}µF 超过手册推荐上限 {cmax:g}µF："
                 "上电浪涌与环路都可能变差")
 
+    # ---- 4.5 输入电容容值：手册推荐值（NOM），只判 warn ----
+    # 手册给的是典型推荐值（TLV767 p.5：CIN NOM 1µF），不是"最小值"；
+    # 低于它影响输入瞬态/纹波，不改变 ESR 窗口判定，所以不升级成 infeasible。
+    cin_nom = part.get("cin_uf_nom")
+    if cin_nom is not None and cin_uf is not None and cin_uf < float(cin_nom):
+        warnings.append(
+            f"输入电容 {cin_uf:.3g}µF 低于手册推荐值 {float(cin_nom):g}µF："
+            "影响输入瞬态与纹波，不改变 ESR 窗口判定"
+            "（推荐值出处见余量榜/报告溯源）")
+
     # ---- 5. 稳定性窗口（ESR） ----
     window = part.get("esr_window_ohm")
     window = tuple(window) if window else None
@@ -259,6 +274,7 @@ def solve(*, part: dict, vin: float, iout: float, ta: float,
         pd_w=pd, tj_c=tj, tj_max_c=tj_max, theta_ja_c_per_w=theta,
         cout_uf=cout_uf, cout_eff_uf=cout_eff,
         cout_min_uf=cmin, cout_max_uf=cmax, cout_effective_min_uf=ceff_min,
+        cin_uf=cin_uf, cin_uf_nom=(float(cin_nom) if cin_nom is not None else None),
         esr_freq_hz=esr_freq_hz, esr_ohm=esr_ohm, esr_window=window,
         esr_band=esr_band, esr_status=esr_status, esr_note=esr_msg,
         stability=stability, requirements=reqs,
@@ -459,6 +475,7 @@ class Topology(TopologyBase):
             iout=parse(req.get("iout")), ta=parse(req.get("ta")),
             cout_part=req.get("cout_part"),
             cin_part=req.get("cin_part"), cbyp_part=req.get("cbyp_part"),
+            en_mode=req.get("en_mode") or "vin",
             esr_freq_hz=freq,
             esr_freq_explicit=bool(req.get("esr_freq")))
         return Outcome(result, parts)

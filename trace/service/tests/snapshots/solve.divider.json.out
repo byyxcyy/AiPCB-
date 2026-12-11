@@ -2,7 +2,7 @@
 # argv: solve --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "topology": "divider",

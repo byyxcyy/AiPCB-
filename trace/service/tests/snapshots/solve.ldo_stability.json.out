@@ -2,7 +2,7 @@
 # argv: solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --json
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "result": {
@@ -49,6 +49,8 @@
       "cout_min_uf": 1.0,
       "cout_max_uf": 220.0,
       "cout_effective_min_uf": 0.5,
+      "cin_uf_nom": 1.0,
+      "cin_condition": "p.5 §6.3 Recommended Operating Conditions：CIN NOM 1µF（手册只给典型推荐值，无最小/最大值；低于它影响输入瞬态与纹波，不改变 ESR 窗口判定）",
       "esr_window_ohm": [
         0.002,
         0.5
@@ -130,6 +132,8 @@
     "cout_min_uf": 1.0,
     "cout_max_uf": 220.0,
     "cout_effective_min_uf": 0.5,
+    "cin_uf": null,
+    "cin_uf_nom": 1.0,
     "esr_freq_hz": 100000.0,
     "esr_ohm": 0.006407129716976355,
     "esr_window_ohm": [
@@ -199,6 +203,7 @@
     ],
     "feasibility": "ok",
     "source": "analytic:headroom=Vin-Vout; Pd=(Vin-Vout)*Iout+Vin*Iq; Tj=Ta+Pd*theta_JA; stability=datasheet ESR/Cout window",
+    "en_mode": "vin",
     "cin_part": null,
     "cbyp_part": null,
     "margins": [
@@ -259,6 +264,24 @@
         "kind": "info",
         "why": "CIN 只落图、不进稳定性判据；没有它这张图缺输入滤波",
         "source": "设计网表 --cin-part（落图必填）",
+        "warn_frac": 0.2,
+        "details": {}
+      },
+      {
+        "id": "cin_val",
+        "label": "输入电容容值",
+        "group": "降额",
+        "actual": null,
+        "limit": 1.0,
+        "direction": "min",
+        "unit": "µF",
+        "display": "未绑定输入电容",
+        "limit_display": "≥ 手册推荐值",
+        "margin_frac": 1.0,
+        "severity": "ok",
+        "kind": "info",
+        "why": "没有 CIN 就无法比对容值；落图也要求 CIN",
+        "source": "设计网表 --cin-part",
         "warn_frac": 0.2,
         "details": {}
       },

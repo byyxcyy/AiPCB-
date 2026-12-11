@@ -30,7 +30,7 @@ RESULT = {
 META = {
     "R": {"lcsc": "C21190", "mpn": "0603WAF1001T5E", "value": "1kΩ",
           "libraryUuid": "LIB", "uuid": "DEVR"},
-    "C": {"lcsc": "C14663", "mpn": "CC0603KRX7R9BB104", "value": "100nF",
+    "C": {"lcsc": "C1591", "mpn": "CC0603KRX7R9BB104", "value": "100nF",
           "libraryUuid": "LIB", "uuid": "DEVC"},
 }
 
@@ -55,7 +55,7 @@ def _read(pins_by_ref: dict | None = None,
         comps.append({
             "componentType": "part", "designator": ref,
             "supplierId": (lcsc or {}).get(
-                ref, "C21190" if ref.startswith("R") else "C14663"),
+                ref, "C21190" if ref.startswith("R") else "C1591"),
             "pins": [{"number": k, "name": k, "net": v} for k, v in pins.items()],
         })
     for c in extra_parts or []:
@@ -77,7 +77,7 @@ def _read(pins_by_ref: dict | None = None,
 
 def _values() -> dict[str, dict]:
     return {"R2": {"lcsc": "C21190", "value": "1kΩ"},
-            "C3": {"lcsc": "C14663", "value": "100nF"}}
+            "C3": {"lcsc": "C1591", "value": "100nF"}}
 
 
 def _check(**counts) -> dict:
@@ -216,7 +216,7 @@ class ReconcileTest(unittest.TestCase):
     def test_value_spelling_is_equivalent(self):
         d = _design()
         values = {"R2": {"lcsc": "C21190", "value": "1k"},
-                  "C3": {"lcsc": "C14663", "value": "100 nF"}}
+                  "C3": {"lcsc": "C1591", "value": "100 nF"}}
         payload = reconcile.compare(d, _read(), values, _check())
         self.assertTrue(_names(payload)["part_value"]["pass"], payload["diff"])
 
@@ -581,3 +581,25 @@ class ChipTableTest(unittest.TestCase):
         with self.assertRaises(chips.ChipError):
             chips.ChipTable(path)
         os.unlink(path)
+
+
+class DestaggerChannelTest(unittest.TestCase):
+    """v0.17 欠账批：落图后自动收版式（destagger），失败不冒充成功。"""
+
+    def test_destagger_runs_apply_and_parses_result(self):
+        payload = {"applied": True, "rounds": 2, "plan": {"moves": [1, 2]},
+                   "overlapsBefore": 3, "overlapsAfter": 0,
+                   "converged": True, "rolledBack": False}
+        with mock.patch.object(canvas, "run_easyeda",
+                               return_value=(0, json.dumps(payload), "")) as run:
+            got = canvas.destagger("PAGE1")
+        self.assertEqual(got["overlapsAfter"], 0)
+        args = run.call_args[0][0]
+        self.assertIn("--apply", args)
+        self.assertIn("--json", args)
+        self.assertEqual(args[-1], "PAGE1")
+
+    def test_destagger_failure_is_an_error_not_a_silent_skip(self):
+        with mock.patch.object(canvas, "run_easyeda", return_value=(1, "", "boom")):
+            with self.assertRaises(canvas.CanvasUnavailable):
+                canvas.destagger("PAGE1")

@@ -2,7 +2,7 @@
 # argv: 
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 {
   "schema": "trace.doctor/1",
@@ -90,7 +90,7 @@
       "id": "trace",
       "label": "trace",
       "status": "ok",
-      "display": "0.16.0"
+      "display": "0.16.1"
     },
     {
       "id": "file:topologies/rc_lpf.json",

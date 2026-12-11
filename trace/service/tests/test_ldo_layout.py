@@ -48,6 +48,133 @@ def _design(part: str = TLV, **kw) -> design.Design:
     return design.ldo_design(result, refs=refs, part_meta=_meta())
 
 
+class LdoApplyDestaggerTest(unittest.TestCase):
+    """`layout --apply` 要在回读对账前自动收版式，并把结果写进 payload。"""
+
+    def test_apply_runs_destagger_before_reconcile(self):
+        import json as _json
+        import tempfile
+        from pathlib import Path
+
+        chip = ldo.LdoTable().require(TLV)
+        dev = {"libraryUuid": chip.library_uuid, "uuid": chip.device_uuid,
+               "value": chip.mpn}
+        captured = {}
+
+        def fake_dump(payload):
+            captured.update(payload)
+
+        parser = cli.build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            args = parser.parse_args([
+                "layout", "--topo", "ldo_stability", "--part", TLV,
+                "--vin", "5", "--iout", "0.5", "--ta", "25",
+                "--cout-part", COUT, "--cin-part", CIN,
+                "--page", "P1", "--apply", "--json", "--report", "t",
+                "--out", td])
+            reconcile_payload = {"verdict": "match", "criteria": [], "diff": [],
+                                 "advisories": [], "canvas": {"parts": {}, "nets": {}},
+                                 "page": {}}
+            with mock.patch.object(canvas, "resolve_page", return_value="PAGE-UUID"), \
+                 mock.patch.object(canvas, "resolve_devices",
+                                   return_value={TLV: dev, CIN: dict(dev, value="1uF"),
+                                                 COUT: dict(dev, value="10uF"),
+                                                 CBYP: dict(dev, value="100nF")}), \
+                 mock.patch.object(canvas, "used_designators", return_value=set()), \
+                 mock.patch.object(canvas, "apply_playbook",
+                                   return_value={"ok": True}), \
+                 mock.patch.object(canvas, "destagger",
+                                   return_value={"overlapsBefore": 3,
+                                                 "overlapsAfter": 0,
+                                                 "rounds": 2,
+                                                 "plan": {"moves": [1, 2]}}) as dg, \
+                 mock.patch.object(canvas, "check",
+                                   return_value={"summary": {}}), \
+                 mock.patch.object(cli, "_assert_page_empty"), \
+                 mock.patch.object(cli, "_do_reconcile",
+                                   return_value=reconcile_payload), \
+                 mock.patch.object(cli, "_dump", side_effect=fake_dump):
+                code = cli.cmd_layout(args)
+            self.assertEqual(code, 0)
+            # 临时目录里确实落了计划/playbook（汇报给用户的是文件，不是内存状态）
+            self.assertTrue(Path(td, "layout", "t", "plan.json").exists())
+            self.assertTrue(Path(td, "layout", "t", "playbook.json").exists())
+        dg.assert_called_once_with("PAGE-UUID")
+        self.assertEqual(captured["layout_fix"]["overlapsAfter"], 0)
+        self.assertTrue(captured["applied"])
+
+
+class LdoApplyRecoveryTest(unittest.TestCase):
+    """destagger 把电气弄坏时：清页 + 按同一份 playbook 重落，版式让位电气。"""
+
+    def test_electrical_regression_triggers_reland(self):
+        import tempfile
+
+        chip = ldo.LdoTable().require(TLV)
+        dev = {"libraryUuid": chip.library_uuid, "uuid": chip.device_uuid,
+               "value": chip.mpn}
+        captured = {}
+        checks = [{"summary": {"multiNetWires": 1, "floatingPins": 2}},
+                  {"summary": {"markerOverlaps": 3}}]
+
+        parser = cli.build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            args = parser.parse_args([
+                "layout", "--topo", "ldo_stability", "--part", TLV,
+                "--vin", "5", "--iout", "0.5", "--ta", "25",
+                "--cout-part", COUT, "--cin-part", CIN,
+                "--page", "P1", "--apply", "--json", "--out", td])
+            with mock.patch.object(canvas, "resolve_page", return_value="PAGE-UUID"), \
+                 mock.patch.object(canvas, "resolve_devices",
+                                   return_value={TLV: dev, CIN: dev, COUT: dev}), \
+                 mock.patch.object(canvas, "used_designators", return_value=set()), \
+                 mock.patch.object(canvas, "apply_playbook",
+                                   return_value={"ok": True}) as ap, \
+                 mock.patch.object(canvas, "destagger",
+                                   return_value={"overlapsBefore": 3,
+                                                 "overlapsAfter": 0,
+                                                 "plan": {"moves": [1]}}), \
+                 mock.patch.object(canvas, "check", side_effect=checks), \
+                 mock.patch.object(canvas, "clear_page") as clear, \
+                 mock.patch.object(cli, "_assert_page_empty"), \
+                 mock.patch.object(cli, "_do_reconcile",
+                                   return_value={"verdict": "match", "criteria": [],
+                                                 "diff": [], "advisories": [],
+                                                 "canvas": {"parts": {}, "nets": {}},
+                                                 "page": {}}), \
+                 mock.patch.object(cli, "_dump", side_effect=captured.update):
+                code = cli.cmd_layout(args)
+        self.assertEqual(code, 0)
+        clear.assert_called_once_with("PAGE-UUID")
+        self.assertEqual(ap.call_count, 2)          # 首落 + 恢复重落
+        fix = captured["layout_fix"]
+        self.assertTrue(fix["recovered"])
+        self.assertEqual(fix["recoveredFrom"], {"multiNetWires": 1, "floatingPins": 2})
+        self.assertEqual(fix["overlapsAfter"], 3)   # 重落后的首轮版式，不假装 0
+
+
+class LdoGeometryTest(unittest.TestCase):
+    """v0.17 欠账批：落图几何要给标记留空位，否则 destagger 收敛不到 0。"""
+
+    def test_ldo_playbook_places_caps_away_from_chip_flags(self):
+        d = _design(cbyp_part=CBYP)
+        pb = playbook.build(d, "PAGE")
+        xy = {}
+        for step in pb["steps"]:
+            if step.get("id", "").startswith("place-"):
+                ref = step["flags"]["designator"]
+                xy[ref] = (step["flags"]["x"], step["flags"]["y"])
+        # U 的 7 个引脚在 y≈314..346，旗子在 ±60 范围内；
+        # CIN/COUT 必须离开这个带，CBYP 必须在 U 下方（y 更大 = 更高）。
+        ux, uy = xy["U2"]
+        self.assertGreaterEqual(abs(xy["C1"][1] - uy), 200)   # CIN
+        self.assertGreaterEqual(abs(xy["C2"][1] - uy), 200)   # COUT
+        self.assertGreater(xy["C3"][1], uy)                    # CBYP 在下方
+        # 两颗水平电容与 U 的 x 拉开，避免旗子互相压
+        self.assertGreater(abs(xy["C1"][0] - ux), 150)
+        self.assertGreater(abs(xy["C2"][0] - ux), 150)
+
+
 class LdoDesignTest(unittest.TestCase):
     def test_tlv767_four_parts_three_nets_thirteen_pins(self):
         d = _design(cbyp_part=CBYP)
@@ -72,6 +199,18 @@ class LdoDesignTest(unittest.TestCase):
         self.assertEqual(d.pin_net("C1", "1"), "VIN")
         self.assertEqual(d.pin_net("C2", "1"), "VOUT")
         self.assertEqual(d.pin_net("C3", "1"), "VOUT")
+
+    def test_en_external_is_its_own_net(self):
+        """--en-mode ext：EN 单独成网（输入端口），不再借 VIN（2026-12-11 欠账批）。"""
+        d = _design(cbyp_part=CBYP, en_mode="ext")
+        self.assertEqual([n.name for n in d.nets], ["VIN", "VOUT", "GND", "EN"])
+        self.assertEqual(d.net_by_name("EN").kind, "port_in")
+        self.assertEqual(d.pin_net("U2", "4"), "EN")
+        # IN 仍在 VIN 上，SNS/EP 的手册要求不变
+        self.assertEqual(d.pin_net("U2", "6"), "VIN")
+        self.assertEqual(d.pin_net("U2", "2"), "VOUT")
+        self.assertEqual(d.pin_net("U2", "7"), "GND")
+        self.assertEqual(len(d.all_pins()), 13)
 
     def test_ams1117_has_no_straps_and_only_eight_pins_without_bypass(self):
         d = _design(AMS, iout=0.2)

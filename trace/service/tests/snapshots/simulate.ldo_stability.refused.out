@@ -2,6 +2,6 @@
 # argv: simulate --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850
 # exit: 2
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 simulate 目前支持 rc_lpf / sallen_key（分压是 DC 问题，用 xcheck；LDO 是工作点判定，用 solve）

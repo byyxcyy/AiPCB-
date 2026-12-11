@@ -2,7 +2,7 @@
 # argv: solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: ldo_stability
   绑定 U = C2867572 TLV76733DRVT（WSON-6 (DRV)，芯片）

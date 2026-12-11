@@ -1,13 +1,13 @@
 # snapshot: layout.rc_lpf.text
-# argv: layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M --r-part C21190 --c-part C14663 --page SNAP_PAGE --report snap_rc
+# argv: layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M --r-part C21190 --c-part C1591 --page SNAP_PAGE --report snap_rc
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: rc_lpf  页面: PAGE-SNAPSHOT
 设计网表: 2 器件 / 3 网络 / 2 个板外边界
   R1   R    1kΩ      C21190  0603WAF1001T5E  lib=<LIB> dev=<DEV>
-  C1   C    100nF    C14663  CC0603KRX7R9BB104  lib=<LIB> dev=<DEV>
+  C1   C    100nF    C1591  CL10B104KB8NNNC  lib=<LIB> dev=<DEV>
   网络 IN   输入端口   R1.1
   网络 OUT  输出端口   R1.2 C1.1
   网络 GND  地      C1.2

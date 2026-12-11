@@ -2,7 +2,7 @@
 # argv: params bias C19702 --voltage 5
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 C19702 CL10A106KP8NNNC @ 5V: C/C0 = 0.283，有效容值 2.829uF / 标称 10uF
   曲线: 91 点，0–10V，@ 25℃ / 1kHz / 1Vrms（delta_c_percent → C/C0）

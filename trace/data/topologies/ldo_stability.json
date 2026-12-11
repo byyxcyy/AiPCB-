@@ -126,6 +126,16 @@
       "note": "可选；只落图，不进模型"
     },
     {
+      "name": "en_mode",
+      "label": "EN 接法",
+      "type": "enum",
+      "choices": ["vin", "ext"],
+      "required": false,
+      "default": "vin",
+      "group": "binding",
+      "note": "vin=显式常开（设计默认，芯片库 defaultStraps 生效）；ext=外部使能，EN 落成独立输入端口，图纸不含上拉/延时电路"
+    },
+    {
       "name": "esr_freq",
       "label": "ESR 判定频点",
       "unit": "Hz",

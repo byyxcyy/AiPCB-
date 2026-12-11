@@ -2,7 +2,7 @@
 # argv: layout --topo divider --vin 5 --vout 3.4 --rl 1M --r1-part C23162 --r2-part C25804 --page SNAP_PAGE --report snap_div
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: divider  页面: PAGE-SNAPSHOT
 设计网表: 2 器件 / 3 网络 / 2 个板外边界

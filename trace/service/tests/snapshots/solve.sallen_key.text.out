@@ -2,7 +2,7 @@
 # argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1
 # exit: 0
 # stream: stdout
-# env: trace=0.16.0
+# env: trace=0.16.1
 ### stdout
 拓扑: sallen_key
   R1 = R2 = 34kΩ   C1 = 6.8nF   C2 = 3.3nF

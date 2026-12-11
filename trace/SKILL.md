@@ -77,7 +77,7 @@ license: MIT
 | `rc_lpf` | `--fc` | `--rs`/`--rl`、`--r-part`/`--c-part`、`--bias-v` | `./bin/trace solve --topo rc_lpf --fc 1k --rs 100 --rl 1M` |
 | `divider` | `--vin --vout`，且 `--i-ma` 或 `--r-total`（或两颗料都绑） | `--rl`、`--r1-part`/`--r2-part` | `./bin/trace solve --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M` |
 | `sallen_key` | `--fc --q` | `--vout-pk`、四颗无源件、`--opamp-part` | `./bin/trace solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1` |
-| `ldo_stability` | `--part --vin --iout --ta --cout-part` | `--esr-freq`（默认 100k，属工程假设）、`--cin-part`/`--cbyp-part`（落图用） | `./bin/trace solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850` |
+| `ldo_stability` | `--part --vin --iout --ta --cout-part` | `--esr-freq`（默认 100k，属工程假设）、`--cin-part`/`--cbyp-part`（落图用）、`--en-mode vin\|ext`（常开 / 外部使能） | `./bin/trace solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850` |
 
 读结果：
 
@@ -123,11 +123,11 @@ license: MIT
 ```bash
 # 1) 只出计划，不写画布
 ./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --page <空页> --report s3_rc
+  --r-part C21190 --c-part C1591 --page <空页> --report s3_rc
 
 # 2) 看过计划再写；写完立即回读对账
 ./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
-  --r-part C21190 --c-part C14663 --page <空页> --apply --report s3_rc
+  --r-part C21190 --c-part C1591 --page <空页> --apply --report s3_rc
 
 # 3) 之后随时重核对（不重新求解，用计划里的设计网表）
 ./bin/trace reconcile --plan out/layout/s3_rc/plan.json
@@ -136,6 +136,9 @@ license: MIT
 这对料（1kΩ + 100nF）配 100Ω 源阻抗时就是 1.45 kHz；
 拿它配 1 kHz 目标会偏 +45%——绑料后值不是自由变量，改目标而不是改料的值。
 
+落图成功后工具会自动跑 `sch destagger --apply` 收标记（换方向/桩长、逐轮复验电气、
+恶化回滚），结果写进 `layout_fix`；版式与电气分开记，不用手工再跑一遍。
+
 落图前必须绑真实料（`assert_placeable` 会拒绝没有 LCSC/库身份的器件）：
 
 | 拓扑 | 必须绑 |
@@ -143,7 +146,7 @@ license: MIT
 | `rc_lpf` | `--r-part` + `--c-part` |
 | `divider` | `--r1-part` + `--r2-part` |
 | `sallen_key` | `--r1/r2/c1/c2-part` 四颗 + `--opamp-part` |
-| `ldo_stability` | `--part` + `--cout-part` + `--cin-part`（CIN 落图必填，只判耐压降额） |
+| `ldo_stability` | `--part` + `--cout-part` + `--cin-part`（CIN 落图必填；容值按手册 NOM 判 warn，耐压按 ≥2×Vin 判经验项） |
 
 硬规则：
 

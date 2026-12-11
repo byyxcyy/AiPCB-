@@ -200,6 +200,19 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json
 `autoconnect`。LDO 落完首轮有 10 处 marker 重叠（13 个标记挤在 7 脚符号旁），
 `sch destagger --apply --max-rounds 3` 降到 5；版式只进提示，不进电气判据（ADR-014）。
 
+### 7.0 落图后的版式整理（v0.16.1）
+
+`layout --apply` 落完先跑 `sch destagger --apply --json`（换方向/桩长，逐轮
+`sch check` 复验、电气恶化整批回滚），再回读对账。整理结果写进 `plan`/报告
+（`overlapsBefore` / `overlapsAfter` / `rounds`）。
+
+实测（`LDO_S6`）：旧几何首轮 **10** 处 marker-overlap、跑 5 轮只到 4；
+把两颗水平电容抬到 U 上方、CBYP 放 U 下方后首轮 **3** 处、2 轮收敛到 **0**。
+destagger 在旧几何上失败过一次（把标记挪到碰外网导线的位置，回滚没恢复干净，
+出现 GND/VOUT wire-bridge）——所以工具层加了一道：整理后复核
+`reconcile.GEOMETRY_BLOCKING`，任何电气项非 0 就**清页 + 按同一份 playbook 重落**
+（位号固定在 playbook 里，重落不换名）。版式可以留到下一轮，短路不行。
+
 ### 7.1 无 deck 的拓扑：LDO（v0.15）
 
 LDO 没有 AC/瞬态网表，所以 `assert_deck_matches` 这条"仿的 ≡ 落的"证明不适用。
