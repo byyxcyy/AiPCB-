@@ -22,7 +22,11 @@
 - **面板**：`/panel/` 三/四栏（输入/曲线/余量榜+候选+溯源），覆盖四个拓扑
 - **AI 接入**：`doctor --json`（`trace.doctor/1`）、`EASYEDA_BIN` 路径解析、`SKILL.md`、
   `install.sh` / `install.ps1`、Windows 入口 `bin\trace.cmd`
-  （**未在 Windows 实测**，只做审阅级验收；真机补验按下不表，等主流程跑通再验）
+  （**未在 Windows 实测**，只做审阅级验收；真机补验按下不表，等主流程跑通再验）；
+  MCP 延后
+- **文档收口（v0.16 第 7 步）**：README 安装节（六件事 + 两个 `.eext` 的区别）+
+  新用户走查到 `layout --apply`（空页 `DOC_S7`，8 条判据全过）+ 4 条文档契约测试；
+  版本 **0.16.0**，发布物 `trace-panel-0.16.0.eext` 重建
 - **扩展**：最小 `.eext`（面板内嵌同源 + 版本门禁 + 只读白名单 + 确定性 zip），
   发布物进 `releases/`（当前 `trace-panel-0.16.0.eext`）
 - **测试**：448 个；`./tools/panel_smoke.js` 做无浏览器渲染回归
