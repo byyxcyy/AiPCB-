@@ -1,0 +1,24 @@
+# snapshot: xcheck.sallen_key.text
+# argv: xcheck --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --ppd 2 --no-png
+# exit: 0
+# stream: stdout
+# env: ngspice=ngspice-47
+# env: trace=0.16.0
+### stdout
+引擎: ngspice-47  <NGSPICE>（仓库自带 .tools（tools/fetch_ngspice.sh 解包））
+网表: <OUT>/spice/xcheck_sallen_key/sallen_key.cir
+  元件值读回核对: 一致
+AC 对拍: 11 点，10–1e+06 Hz，通带点 6
+  |H| 最大相对偏差 0.0002031% @ 1000 Hz
+  全扫频最大 dB 偏差 1.764e-05 dB @ 1000 Hz
+  相位最大偏差 2.358e-05° @ 316.2 Hz
+  fc: 解析 1000.1 Hz / SPICE 1000.1 Hz（Δ -5.978e-05%）
+  直流增益: 解析 1.000000 / SPICE 0.999999（Δ -0.0001%）
+瞬态对拍: 阶跃 0→1 V，2023 点，tstop=0.003226 s
+  上升时间 10–90%: 解析 341.3 µs / SPICE 341.3 µs（Δ -0.0005277%）
+  过冲: 解析 4.733% / SPICE 4.734%
+  波形最大偏差 0.0006268% of 终值 1 V
+  峰值浪涌电流: 解析 0.02933 mA / SPICE 0.02933 mA（Δ -0.0002157%）
+结论: match（9 条判据，0 条未通过）
+  ac_csv: <OUT>/spice/xcheck_sallen_key/ac.csv
+  tran_csv: <OUT>/spice/xcheck_sallen_key/tran.csv

@@ -1,0 +1,13 @@
+# snapshot: simulate.rc_lpf.text
+# argv: simulate --topo rc_lpf --fc 1k --rs 100 --rl 1M --points 11 --mc 50 --no-png
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: rc_lpf  R=4.75kΩ C=33nF
+  容差 R ±1% ← 默认值（未绑定器件，非参数表）
+  容差 C ±10% ← 默认值（未绑定器件，非参数表）
+fc = 999.231 Hz（名义）
+Monte Carlo n=50: fc p5=919.9  p50=1030  p95=1104 Hz（离散度 17.9%）
+  分布: R 均匀（只知道限值，上限估计）；C 均匀（只知道限值，上限估计）
+CSV: <OUT>/rc_lpf_ac.csv

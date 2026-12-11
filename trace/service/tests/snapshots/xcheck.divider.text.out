@@ -1,0 +1,13 @@
+# snapshot: xcheck.divider.text
+# argv: xcheck --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M --no-png
+# exit: 0
+# stream: stdout
+# env: ngspice=ngspice-47
+# env: trace=0.16.0
+### stdout
+引擎: ngspice-47  <NGSPICE>（仓库自带 .tools（tools/fetch_ngspice.sh 解包））
+网表: <OUT>/spice/xcheck_divider/divider.cir
+  元件值读回核对: 一致
+工作点: SPICE Vout=3.30013 V，解析 3.30013 V（Δ +1.34567e-14%）
+        源电流 -0.3664 mA（含负载；解析分压支路 -0.3642 mA）
+结论: match（1 条判据，0 条未通过）

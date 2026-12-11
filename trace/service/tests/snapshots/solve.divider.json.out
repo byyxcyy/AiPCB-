@@ -1,0 +1,24 @@
+# snapshot: solve.divider.json
+# argv: solve --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "topology": "divider",
+  "R1": 4640.0,
+  "R2": 9090.0,
+  "R1_human": "4.64kΩ",
+  "R2_human": "9.09kΩ",
+  "vin": 5.0,
+  "vout_target": 3.3,
+  "vout_actual": 3.3001317090189137,
+  "vout_error_pct": 0.00399118239133048,
+  "rl_ohm": 1000000.0,
+  "i_divider_ma": 0.3641660597232338,
+  "p_divider_mw": 1.820830298616169,
+  "feasibility": "ok",
+  "warnings": [],
+  "errors": [],
+  "source": "analytic:vout=vin*R2'/(R1+R2'), R2'=R2||RL"
+}

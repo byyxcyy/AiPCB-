@@ -1,0 +1,21 @@
+# snapshot: solve_bound.ldo_stability.text
+# argv: solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --cin-part C15849 --cbyp-part C1525
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: ldo_stability
+  绑定 U = C2867572 TLV76733DRVT（WSON-6 (DRV)，芯片）
+  绑定 CIN = C15849 CL10A105KB8NNNC（1uF，±10%）
+  绑定 COUT = C15850 CL21A106KAYNNNE（10uF，±10%）
+  绑定 CBYP = C1525 CL05B104KO5NNNC（100nF，±10%）
+  LDO: TLV76733DRVT（C2867572，WSON-6 (DRV)）  3.3V / 1A
+  工作点: Vin=5V  Iout=0.5A  Ta=25℃
+  压差: Vin−Vout=1.7V，手册上限 1.4V（余量 +21.4%）
+  功耗/结温: Pd=0.8505W，Tj=91.1℃ / 125℃（余量 33.9℃）
+  输出电容: 10µF（含偏压降容 6.955µF）
+  ESR: 6.407mΩ @ 100kHz（窗口 2–500mΩ，余量 +220.4%）
+  稳定性: ✅ 落在手册 ESR 窗口内
+  假设: ESR 取 100kHz 处的曲线值 6.41mΩ（曲线条件 25℃ / 0Vdc / 0Vrms）；手册未给 ESR 的测试频率，频点由 --esr-freq 指定（工程假设，不是厂商条件）；ESR 在 10kHz–10MHz 内 min 2.86mΩ@708kHz、max 37.6mΩ@10.07kHz（频段是工程假设，不是手册条件）；有效容值：10µF × 偏压 3.3V 保持率 0.695 = 6.955µF（曲线 @25℃，结温下的偏移未建模）
+  假设: ESR 频点 100kHz 是默认工程假设（手册未给测试频率）；用 --esr-freq 可以显式指定
+  假设: 输入电容 CIN 只进设计网表与耐压降额余量：手册推荐容值未登记为数据，容值不做判定（判据的输入 ≠ 设计的输入）

@@ -1,0 +1,27 @@
+# snapshot: layout.sallen_key.text
+# argv: layout --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 --opamp-part C398358 --page SNAP_PAGE --report snap_sk
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: sallen_key  页面: PAGE-SNAPSHOT
+设计网表: 5 器件 / 6 网络 / 2 个板外边界
+  R1   R1   34kΩ     C23008  0603WAF3402T5E  lib=<LIB> dev=<DEV>
+  R2   R2   34kΩ     C23008  0603WAF3402T5E  lib=<LIB> dev=<DEV>
+  C1   C1   6.8nF    C84723  CL10B682KB8NNNC  lib=<LIB> dev=<DEV>
+  C2   C2   3.3nF    C1613  CL10B332KB8NNNC  lib=<LIB> dev=<DEV>
+  U1   U    TLV9061IDBVR C398358  TLV9061IDBVR  lib=0819f05c4eef4c71ace90d822a990e87 dev=650f7b6d14684c9c84dd9656343ddc4e
+  网络 IN   输入端口   R1.1
+  网络 N1   本地信号   R1.2 R2.1 C1.1
+  网络 N2   本地信号   R2.2 C2.1 U1.3
+  网络 OUT  输出端口   U1.1 U1.4 C1.2
+  网络 GND  地      C2.2 U1.2
+  网络 VCC  电源     U1.5
+  板外（进 deck，不落图）: Rs=100Ω、Rl=1MΩ
+deck 交叉核对: 一致（要落的与仿的是同一组数）
+playbook: <OUT>/layout/snap_sk/playbook.json（21 步：guard 1 / place 5 / connect 13 / save 1 / verify 1）
+plan: <OUT>/layout/snap_sk/plan.json
+  ⚠ 运放 TLV9061IDBVR：引脚 out=1、in_plus=3、in_minus=4、vcc=5、gnd=2（来自芯片库的角色→引脚号映射，不是按封装猜的）
+  ⚠ 运放供电 VCC 只落图：模型是理想 VCVS（增益 1e6），不含电源电流/摆幅/GBW；VCC 必须由板上电源轨驱动，否则这颗运放不工作
+  ⚠ 画布上运放的 Value 是 `={Manufacturer Part}`（不是数值），对账按 MPN 比对；四颗无源件按参数表 Value 比对
+未写画布：加 --apply 才落图（先看计划，同意后再写）

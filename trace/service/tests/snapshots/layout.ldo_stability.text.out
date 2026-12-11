@@ -1,0 +1,23 @@
+# snapshot: layout.ldo_stability.text
+# argv: layout --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --cin-part C15849 --cbyp-part C1525 --page SNAP_PAGE --report snap_ldo
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: ldo_stability  页面: PAGE-SNAPSHOT
+设计网表: 4 器件 / 3 网络 / 0 个板外边界
+  U1   U    TLV76733DRVT C2867572  TLV76733DRVT  lib=0819f05c4eef4c71ace90d822a990e87 dev=b39e4cfe53f34cf0a316d6faf56dbb1c
+  C1   CIN  1uF      C15849  CL10A105KB8NNNC  lib=<LIB> dev=<DEV>
+  C2   COUT 10uF     C15850  CL21A106KAYNNNE  lib=<LIB> dev=<DEV>
+  C3   CBYP 100nF    C1525  CL05B104KO5NNNC  lib=<LIB> dev=<DEV>
+  网络 VIN  电源     U1.6 U1.4 C1.1
+  网络 VOUT 电源     U1.1 U1.2 C2.1 C3.1
+  网络 GND  地      U1.3 U1.5 U1.7 C1.2 C2.2 C3.2
+同源核对（值 + 引脚映射；本拓扑无 deck）: 一致（要落的与算的是同一组数、同一套引脚）
+playbook: <OUT>/layout/snap_ldo/playbook.json（20 步：guard 1 / place 4 / connect 13 / save 1 / verify 1）
+plan: <OUT>/layout/snap_ldo/plan.json
+  ⚠ TLV76733DRVT：7 脚全部有归属（en=4、ep=7、gnd=3,5、sns=2、vin=6、vout=1）；SNS→VOUT、EP→GND 是手册要求，EN→VIN 是设计默认（常开）
+  ⚠ 本拓扑**没有 deck**：LDO 的判定是直流工作点 + 手册窗口，没有 AC/瞬态网表；同源核对是「值 + 引脚映射」，不是网表对拍
+  ⚠ CIN 只落图、不进稳定性判据（唯一判据是耐压 ≥2×Vin）；CBYP 只落图，不进模型
+  ⚠ EN 绑 VIN = 显式常开；外部使能控制本版不做
+未写画布：加 --apply 才落图（先看计划，同意后再写）

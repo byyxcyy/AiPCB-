@@ -1,0 +1,25 @@
+# snapshot: doctor.full.text
+# argv: 
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+✓ python                         3.14.8
+✓ trace                          0.16.0
+✓ topologies/rc_lpf.json         present
+✓ topologies/divider.json        present
+✓ topologies/sallen_key.json     present
+✓ topologies/ldo_stability.json  present
+✓ params/params.json             present
+✓ chips/opamps.json              present
+✓ chips/ldos.json                present
+✓ params 容差覆盖                20/24 = 83%（目标 ≥80%）
+✓ params 溯源                    来源+日期 24/24，手册页码 20/24
+⚠ params 偏压曲线                10/11 只电容有曲线
+⚠ params ESR 曲线                10/11 只电容有 ESR 曲线
+✓ params 容差分布                20/24 条声明分布（其余 MC 用均匀）
+✓ chips 芯片库                   1 条（库身份 + 引脚映射 + 库规格）
+✓ ldos LDO 芯片库                2 条（1 条有 ESR 窗口）
+✓ easyeda CLI                    /opt/easyeda
+✓ 画布连接                       daemon 就绪（可落图/对账）
+✓ ngspice                        ngspice-47  /opt/ngspice（PATH）

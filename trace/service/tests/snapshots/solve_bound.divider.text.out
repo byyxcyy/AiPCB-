@@ -1,0 +1,12 @@
+# snapshot: solve_bound.divider.text
+# argv: solve --topo divider --vin 5 --vout 3.4 --rl 1M --r1-part C23162 --r2-part C25804
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: divider
+  绑定 R1 = C23162 0603WAF4701T5E（4.7kΩ，±1%）
+  绑定 R2 = C25804 0603WAF1002T5E（10kΩ，±1%）
+  R1 = 4.7kΩ   R2 = 10kΩ
+  Vout: 目标 3.4 V → 实际 3.3905 V (-0.28%)
+  分压电流 0.3401 mA，功耗 1.701 mW

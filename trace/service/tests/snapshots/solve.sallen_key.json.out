@@ -1,0 +1,72 @@
+# snapshot: solve.sallen_key.json
+# argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "topology": "sallen_key",
+  "R1": 34000.0,
+  "R2": 34000.0,
+  "C1": 6.8000000000000005e-09,
+  "C2": 3.3e-09,
+  "R1_human": "34kΩ",
+  "R2_human": "34kΩ",
+  "C1_human": "6.8nF",
+  "C2_human": "3.3nF",
+  "fc_target_hz": 1000.0,
+  "fc_actual_hz": 1001.3303188540012,
+  "fc_error_pct": 0.13303188540012342,
+  "f0_hz": 986.7157428370051,
+  "q_target": 0.707,
+  "q_actual": 0.7177397887389387,
+  "q_error_pct": 1.5190648852812974,
+  "zeta": 0.6966312970867823,
+  "dc_gain": 1.0,
+  "dc_gain_db": 0.0,
+  "rs_ohm": 100.0,
+  "rl_ohm": 1000000.0,
+  "vout_pk_v": 1.0,
+  "requirements": [
+    {
+      "name": "GBW",
+      "expr": "100*fc",
+      "value_hz": 100133.03188540012,
+      "unit": "Hz",
+      "status": "computed",
+      "source": "工程规则：GBW ≥ 100·fc（02 §3「器件规格接口」）；不是厂商判据"
+    },
+    {
+      "name": "SR",
+      "expr": "2*pi*fc*Vout_pk",
+      "value_v_per_s": 6291.543947056911,
+      "unit": "V/s",
+      "status": "computed",
+      "condition": "Vout_pk=1 V（正弦 @fc 的最大斜率）",
+      "source": "02 §3「器件规格接口」的 slew_rate 规则"
+    },
+    {
+      "name": "Iout",
+      "expr": "Vout_pk/Rl",
+      "value_a": 1e-06,
+      "unit": "A",
+      "status": "computed",
+      "condition": "Vout_pk=1 V, Rl=1e+06 Ω",
+      "source": "欧姆定律（负载电流）"
+    }
+  ],
+  "feasibility": "ok",
+  "warnings": [],
+  "errors": [],
+  "sensitivity": {
+    "dln_fc_dln_R1": -0.49924407022457057,
+    "dln_fc_dln_R2": -0.4992878080594464,
+    "dln_fc_dln_C1": -0.01491482228646351,
+    "dln_fc_dln_C2": -0.9850856769652894,
+    "dln_q_dln_C1": 0.5000000000998472,
+    "dln_q_dln_C2": -0.4999999999663497,
+    "note": "灵敏度 = d ln(y) / d ln(x)；R1/R2 各自一列，R1=R2 时 dln_fc_dln_R 是两颗同变的旧口径。fc 对 R 约为 −1（R 越大 fc 越低），Q 只由 C1/C2 比值决定",
+    "dln_fc_dln_R": -0.9985316363870921
+  },
+  "source": "analytic:H=1/(1+s*C2*(Rs+R1+R2)+s^2*R1*R2*C1*C2*(1+Rs/R1))"
+}

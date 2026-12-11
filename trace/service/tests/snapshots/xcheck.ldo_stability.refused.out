@@ -1,0 +1,7 @@
+# snapshot: xcheck.ldo_stability.refused
+# argv: xcheck --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850
+# exit: 2
+# stream: stderr
+# env: trace=0.16.0
+### stderr
+✗ ldo_stability 没有 AC/瞬态网表可对拍：它是工作点判定（压差/结温/ESR 窗口），结论由 solve 给出

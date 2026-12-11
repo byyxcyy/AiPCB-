@@ -1,0 +1,29 @@
+# snapshot: solve.rc_lpf.json
+# argv: solve --topo rc_lpf --fc 1k --rs 100 --rl 1M --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "topology": "rc_lpf",
+  "R": 4750.0,
+  "C": 3.3e-08,
+  "R_human": "4.75kΩ",
+  "C_human": "33nF",
+  "fc_target_hz": 1000.0,
+  "fc_actual_hz": 999.2305189996317,
+  "fc_error_pct": -0.07694810003682732,
+  "dc_gain": 0.9951734089665124,
+  "dc_gain_db": -0.04202473693563283,
+  "rs_ohm": 100.0,
+  "rl_ohm": 1000000.0,
+  "feasibility": "ok",
+  "warnings": [],
+  "errors": [],
+  "sensitivity": {
+    "dln_fc_dln_R": -0.9746543775797509,
+    "dln_fc_dln_C": -1.0000000000211215,
+    "note": "灵敏度 = d ln(fc) / d ln(x)；-1 表示严格反比"
+  },
+  "source": "analytic:fc=(Rs+R+Rl)/(2*pi*(Rs+R)*Rl*C)"
+}

@@ -1,0 +1,11 @@
+# snapshot: params.bias.text
+# argv: params bias C19702 --voltage 5
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+C19702 CL10A106KP8NNNC @ 5V: C/C0 = 0.283，有效容值 2.829uF / 标称 10uF
+  曲线: 91 点，0–10V，@ 25℃ / 1kHz / 1Vrms（delta_c_percent → C/C0）
+  来源: https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10A106KP8NNN
+        曲线指纹 842834e822a3…，取于 2026-12-10，订货号 CL10A106KP8NNNC 末位为包装代码；厂方网页按基本型号 CL10A106KP8NNN 索引
+  同源核对: https://product.samsungsem.com/cn/mlcc/CL10A106KP8NNN.do（逐点一致）

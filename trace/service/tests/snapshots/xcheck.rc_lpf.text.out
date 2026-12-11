@@ -1,0 +1,24 @@
+# snapshot: xcheck.rc_lpf.text
+# argv: xcheck --topo rc_lpf --fc 1k --rs 100 --rl 1M --ppd 2 --no-png
+# exit: 0
+# stream: stdout
+# env: ngspice=ngspice-47
+# env: trace=0.16.0
+### stdout
+引擎: ngspice-47  <NGSPICE>（仓库自带 .tools（tools/fetch_ngspice.sh 解包））
+网表: <OUT>/spice/xcheck_rc_lpf/rc_lpf.cir
+  元件值读回核对: 一致
+AC 对拍: 11 点，10–1e+06 Hz，通带点 8
+  |H| 最大相对偏差 5.554e-14% @ 3162 Hz
+  全扫频最大 dB 偏差 7.105e-15 dB @ 1e+05 Hz
+  相位最大偏差 0° @ 10 Hz
+  fc: 解析 994.166 Hz / SPICE 994.166 Hz（Δ -1.029e-13%）
+  直流增益: 解析 0.995173 / SPICE 0.995173（Δ +1.116e-14%）
+瞬态对拍: 阶跃 0→1 V，2022 点，tstop=0.001911 s
+  上升时间 10–90%: 解析 350 µs / SPICE 350 µs（Δ -0.0002999%）
+  过冲: 解析 0% / SPICE 0%
+  波形最大偏差 0.0003138% of 终值 0.9952 V
+  峰值浪涌电流: 解析 0.2062 mA / SPICE 0.2062 mA（Δ -0.0003125%）
+结论: match（9 条判据，0 条未通过）
+  ac_csv: <OUT>/spice/xcheck_rc_lpf/ac.csv
+  tran_csv: <OUT>/spice/xcheck_rc_lpf/tran.csv

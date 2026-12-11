@@ -1,0 +1,10 @@
+# snapshot: solve.divider.text
+# argv: solve --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: divider
+  R1 = 4.64kΩ   R2 = 9.09kΩ
+  Vout: 目标 3.3 V → 实际 3.3001 V (+0.00%)
+  分压电流 0.3642 mA，功耗 1.821 mW

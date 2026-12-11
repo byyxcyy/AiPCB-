@@ -1,0 +1,26 @@
+# snapshot: solve_bound.sallen_key.text
+# argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 --opamp-part C398358
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: sallen_key
+  绑定 R1 = C23008 0603WAF3402T5E（34kΩ，±1%）
+  绑定 R2 = C23008 0603WAF3402T5E（34kΩ，±1%）
+  绑定 C1 = C84723 CL10B682KB8NNNC（6.8nF，±10%）
+  绑定 C2 = C1613 CL10B332KB8NNNC（3.3nF，±10%）
+  R1 = R2 = 34kΩ   C1 = 6.8nF   C2 = 3.3nF
+  fc: 目标 1000 Hz → 实际 1001.33 Hz (+0.13%)；f0=986.716 Hz
+  Q : 目标 0.707 → 实际 0.7177 (+1.52%)；ζ=0.6966
+  直流增益: 1.0000（理想跟随器；Rl 只进输出电流要求）
+  灵敏度: dln(fc)/dln(R)=-0.999  dln(fc)/dln(C1)=-0.015  dln(Q)/dln(C1)=+0.500
+  运放规格要求（requirements）：
+    - GBW 100*fc ≥ 100.1kHz
+    - SR 2*pi*fc*Vout_pk ≥ 0.006292 V/µs（Vout_pk=1 V（正弦 @fc 的最大斜率））
+    - Iout Vout_pk/Rl ≥ 0.001 mA（Vout_pk=1 V, Rl=1e+06 Ω）
+  candidate opamp:
+    ✓ GBW: 实测 10MHz / 要求 100.1kHz
+    ✓ SR: 实测 6.5 V/µs / 要求 0.006292 V/µs
+    ✓ Iout: 实测 50 mA / 要求 0.001 mA
+  规格匹配结论: match（requirements 逐条都有实测值且全部满足；不适用的项已排除）
+  规格来源: 芯片库 C398358 TLV9061IDBVR（GBW/SR/Iout 取自库记录）

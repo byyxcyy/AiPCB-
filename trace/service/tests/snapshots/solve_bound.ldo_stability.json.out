@@ -1,0 +1,650 @@
+# snapshot: solve_bound.ldo_stability.json
+# argv: solve --topo ldo_stability --part C2867572 --vin 5 --iout 0.5 --ta 25 --cout-part C15850 --cin-part C15849 --cbyp-part C1525 --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "result": {
+    "topology": "ldo_stability",
+    "part": {
+      "role": "U",
+      "kind": "ldo",
+      "lcsc": "C2867572",
+      "mpn": "TLV76733DRVT",
+      "manufacturer": "TI(德州仪器)",
+      "value": "TLV76733DRVT",
+      "package": "WSON-6 (DRV)",
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "uuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+      "symbolUuid": "4a0395eaa51d4cf5889d943ccc1f3c82",
+      "source": "TLV767 数据手册 SLVSE84D（TI，2021-07 修订）p.5 §6.3 Recommended Operating Conditions；p.6 §6.4 Thermal Information、§6.5 Electrical Characteristics；器件身份来自 EasyEDA 库记录 C2867572",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "datasheet_url": "https://www.ti.com/cn/lit/ds/symlink/tlv767.pdf",
+      "datasheet_pages": [
+        5,
+        6
+      ],
+      "has_dc_bias": false,
+      "has_esr": false,
+      "vout_v": 3.3,
+      "vout_tol_frac": 0.01,
+      "vin_min_v": 2.5,
+      "vin_max_v": 16.0,
+      "iout_max_a": 1.0,
+      "iq_a": 6e-05,
+      "iq_max_a": 9.5e-05,
+      "dropout_points": [
+        [
+          1.0,
+          1.4
+        ]
+      ],
+      "dropout_condition": "最大值（max 列）：DRV/WSON-6，VIN≥3V，IOUT=1A → 1.4V（typ 0.9V）。手册另有 800mA/2.5V≤VIN<3V 的 1.3V，但条件不同（不是 VIN≥3V），不用它当本工作点的上限；Iout<1A 时以 1.4V 作保守上限（手册没有更低电流的点）",
+      "theta_ja_c_per_w": 77.7,
+      "theta_ja_conditions": "RθJA，DRV/WSON-6 封装，JEDEC 测试板（p.6 §6.4）；铜面积/层数不同会变，不能跨板照搬",
+      "tj_max_c": 125.0,
+      "tj_min_c": -40.0,
+      "cout_min_uf": 1.0,
+      "cout_max_uf": 220.0,
+      "cout_effective_min_uf": 0.5,
+      "esr_window_ohm": [
+        0.002,
+        0.5
+      ],
+      "esr_frequency_hz": null,
+      "stability_condition": "TJ=-40..125℃；p.5 §6.3 给出 COUT 1–220µF（有效≥0.5µF）与 COUT ESR 2–500mΩ；手册未给 ESR 的测试频率与温度",
+      "stability_note": "ESR 窗口是手册推荐工作条件的一部分（p.5），不是本工具算出来的；下限 2mΩ 意味着「ESR 太低也会不稳」。手册没有说明该 ESR 在哪个频率/温度下成立，所以工具按显式 --esr-freq 取电容曲线，并在报告里写明这是假设。",
+      "datasheet": {
+        "url": "https://www.ti.com/cn/lit/ds/symlink/tlv767.pdf",
+        "pages": [
+          5,
+          6
+        ],
+        "sha256": "ccee8312745bafebca8ea9180ee9642ce4d8e5bf524b54a75c4b600bc309b872"
+      },
+      "pinCount": 7,
+      "pins": {
+        "vin": [
+          "6"
+        ],
+        "vout": [
+          "1"
+        ],
+        "gnd": [
+          "3",
+          "5"
+        ],
+        "en": [
+          "4"
+        ],
+        "sns": [
+          "2"
+        ],
+        "ep": [
+          "7"
+        ]
+      },
+      "pinNames": {
+        "1": "OUT",
+        "2": "FB/SNS",
+        "3": "GND",
+        "4": "EN",
+        "5": "GND",
+        "6": "IN",
+        "7": "EP"
+      },
+      "requiredStraps": {
+        "sns": "vout",
+        "ep": "gnd"
+      },
+      "defaultStraps": {
+        "en": "vin"
+      },
+      "pinSource": {
+        "method": "lib device get → lib symbol export-source → .elibz2 → .elibu PIN/ATTR（tools/symbol_pins.py）",
+        "deviceUuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+        "pinFingerprint": "c5a54e172840633d68abe8488165403637b8e802afdcc0f725ed3fb084f4d2cd",
+        "sourceSha256": "b5cf44fa6436e4f67faad59b0a964d795cf16c741c5d89167c64d62807bef55d",
+        "fetchedAt": "2026-12-11"
+      }
+    },
+    "vin_v": 5.0,
+    "vout_v": 3.3,
+    "iout_a": 0.5,
+    "ta_c": 25.0,
+    "headroom_v": 1.7000000000000002,
+    "dropout_v": 1.4,
+    "dropout_condition": "最大值（max 列）：DRV/WSON-6，VIN≥3V，IOUT=1A → 1.4V（typ 0.9V）。手册另有 800mA/2.5V≤VIN<3V 的 1.3V，但条件不同（不是 VIN≥3V），不用它当本工作点的上限；Iout<1A 时以 1.4V 作保守上限（手册没有更低电流的点）",
+    "dropout_margin_v": 0.30000000000000027,
+    "dropout_margin_pct": 21.42857142857144,
+    "pd_w": 0.8504750000000001,
+    "tj_c": 91.08190750000001,
+    "tj_max_c": 125.0,
+    "tj_margin_c": 33.918092499999986,
+    "tj_margin_pct": 27.134473999999987,
+    "theta_ja_c_per_w": 77.7,
+    "cout_uf": 10.0,
+    "cout_eff_uf": 6.954603841682813,
+    "cout_min_uf": 1.0,
+    "cout_max_uf": 220.0,
+    "cout_effective_min_uf": 0.5,
+    "esr_freq_hz": 100000.0,
+    "esr_ohm": 0.006407129716976355,
+    "esr_window_ohm": [
+      0.002,
+      0.5
+    ],
+    "esr_margin_pct": 220.35648584881775,
+    "esr_band": {
+      "lo_hz": 10000.0,
+      "hi_hz": 10000000.0,
+      "n": 116,
+      "min_ohm": 0.002857221,
+      "min_at_hz": 708035.0,
+      "max_ohm": 0.037586571,
+      "max_at_hz": 10070.9
+    },
+    "esr_status": "ok",
+    "esr_note": "ESR=6.407mΩ 落在窗口 [2mΩ, 500mΩ] 内",
+    "stability": "pass",
+    "requirements": [
+      {
+        "name": "Dropout",
+        "unit": "V",
+        "expr": "Vin − Vout ≥ Vdo(Iout)",
+        "required": 1.4,
+        "actual": 1.7000000000000002,
+        "pass": true,
+        "note": "最大值（max 列）：DRV/WSON-6，VIN≥3V，IOUT=1A → 1.4V（typ 0.9V）。手册另有 800mA/2.5V≤VIN<3V 的 1.3V，但条件不同（不是 VIN≥3V），不用它当本工作点的上限；Iout<1A 时以 1.4V 作保守上限（手册没有更低电流的点）"
+      },
+      {
+        "name": "Tj",
+        "unit": "℃",
+        "expr": "Tj = Ta + Pd·θJA ≤ Tj_max",
+        "required": 125.0,
+        "actual": 91.08190750000001,
+        "pass": true,
+        "note": "Ta=25℃；θJA=77.7℃/W；RθJA，DRV/WSON-6 封装，JEDEC 测试板（p.6 §6.4）；铜面积/层数不同会变，不能跨板照搬"
+      },
+      {
+        "name": "Cout",
+        "unit": "µF",
+        "expr": "COUT ≥ 1µF（有效 ≥ 0.5µF）",
+        "required": 1.0,
+        "actual": 10.0,
+        "pass": true,
+        "note": "有效值 6.955µF（含偏压降容）"
+      },
+      {
+        "name": "ESR",
+        "unit": "Ω",
+        "expr": "2mΩ ≤ ESR ≤ 500mΩ",
+        "required": [
+          0.002,
+          0.5
+        ],
+        "actual": 0.006407129716976355,
+        "pass": true,
+        "note": ""
+      }
+    ],
+    "requirement_verdict": "match",
+    "warnings": [],
+    "errors": [],
+    "assumptions": [
+      "ESR 取 100kHz 处的曲线值 6.41mΩ（曲线条件 25℃ / 0Vdc / 0Vrms）；手册未给 ESR 的测试频率，频点由 --esr-freq 指定（工程假设，不是厂商条件）；ESR 在 10kHz–10MHz 内 min 2.86mΩ@708kHz、max 37.6mΩ@10.07kHz（频段是工程假设，不是手册条件）；有效容值：10µF × 偏压 3.3V 保持率 0.695 = 6.955µF（曲线 @25℃，结温下的偏移未建模）",
+      "ESR 频点 100kHz 是默认工程假设（手册未给测试频率）；用 --esr-freq 可以显式指定",
+      "输入电容 CIN 只进设计网表与耐压降额余量：手册推荐容值未登记为数据，容值不做判定（判据的输入 ≠ 设计的输入）"
+    ],
+    "feasibility": "ok",
+    "source": "analytic:headroom=Vin-Vout; Pd=(Vin-Vout)*Iout+Vin*Iq; Tj=Ta+Pd*theta_JA; stability=datasheet ESR/Cout window",
+    "cin_part": {
+      "role": "CIN",
+      "lcsc": "C15849",
+      "mpn": "CL10A105KB8NNNC",
+      "value": "1uF",
+      "value_uf": 1.0,
+      "voltage_rating": "50V",
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码 F=±1%、额定电压码；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）"
+    },
+    "cbyp_part": {
+      "role": "CBYP",
+      "lcsc": "C1525",
+      "mpn": "CL05B104KO5NNNC",
+      "value": "100nF",
+      "value_uf": 0.09999999999999999,
+      "voltage_rating": "16V",
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码 F=±1%、额定电压码；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）"
+    },
+    "margins": [
+      {
+        "id": "dropout",
+        "label": "压差余量",
+        "group": "供电",
+        "actual": 1.7000000000000002,
+        "limit": 1.4,
+        "direction": "min",
+        "unit": "V",
+        "display": "Vin−Vout = 1.7V（手册上限 1.4V）",
+        "limit_display": "≥ 1.4V",
+        "margin_frac": 0.2142857142857144,
+        "severity": "ok",
+        "kind": "hard",
+        "why": "Vin−Vout 低于压差后 LDO 失去调整能力，输出随负载跌落",
+        "source": "最大值（max 列）：DRV/WSON-6，VIN≥3V，IOUT=1A → 1.4V（typ 0.9V）。手册另有 800mA/2.5V≤VIN<3V 的 1.3V，但条件不同（不是 VIN≥3V），不用它当本工作点的上限；Iout<1A 时以 1.4V 作保守上限（手册没有更低电流的点）",
+        "warn_frac": 0.2,
+        "details": {
+          "iout_a": 0.5
+        }
+      },
+      {
+        "id": "tj",
+        "label": "结温",
+        "group": "热",
+        "actual": 91.08190750000001,
+        "limit": 125.0,
+        "direction": "max",
+        "unit": "℃",
+        "display": "Tj = 91.1℃（Ta=25℃）",
+        "limit_display": "≤ 125℃",
+        "margin_frac": 0.33918092499999986,
+        "severity": "ok",
+        "kind": "hard",
+        "why": "Tj 由 Ta + Pd·θJA 决定；θJA 依赖封装与铜面积，跨板照搬会算错",
+        "source": "θJA=77.7℃/W；RθJA，DRV/WSON-6 封装，JEDEC 测试板（p.6 §6.4）；铜面积/层数不同会变，不能跨板照搬",
+        "warn_frac": 0.2,
+        "details": {
+          "pd_w": 0.8504750000000001,
+          "ta_c": 25.0,
+          "theta_ja": 77.7
+        }
+      },
+      {
+        "id": "esr_lo",
+        "label": "ESR 距下限",
+        "group": "稳定性",
+        "actual": 3.2035648584881775,
+        "limit": 1.0,
+        "direction": "min",
+        "unit": "×",
+        "display": "6.407mΩ / 2mΩ = 3.2×",
+        "limit_display": "≥ 1×（2mΩ）",
+        "margin_frac": 2.2035648584881775,
+        "severity": "ok",
+        "kind": "hard",
+        "why": "ESR 太低时环路零点移出有效频段，相位裕度可能不足",
+        "source": "datasheet COUT ESR 窗口下限；取 100kHz 处 ESR",
+        "warn_frac": 0.2,
+        "details": {
+          "esr_ohm": 0.006407129716976355,
+          "lo_ohm": 0.002,
+          "freq_hz": 100000.0
+        }
+      },
+      {
+        "id": "cin",
+        "label": "输入电容耐压",
+        "group": "降额",
+        "actual": 5.0,
+        "limit": 1.0,
+        "direction": "min",
+        "unit": "×",
+        "display": "50V / (2×5V) = 5.00×",
+        "limit_display": "≥ 1×（即额定 ≥ 2× Vin）",
+        "margin_frac": 4.0,
+        "severity": "ok",
+        "kind": "experience",
+        "why": "输入电容承受的直流偏压是 Vin（LDO 输入侧不降额）；50% 降额是工程规则，不是厂商判据",
+        "source": "工程经验：Vrated ≥ 2×Vin（与 rc_lpf 的耐压降额同一口径）",
+        "warn_frac": 0.2,
+        "details": {
+          "rated_v": 50.0,
+          "vin_v": 5.0
+        }
+      },
+      {
+        "id": "cout",
+        "label": "有效输出电容",
+        "group": "稳定性",
+        "actual": 6.954603841682813,
+        "limit": 0.5,
+        "direction": "min",
+        "unit": "µF",
+        "display": "6.955µF（标称 10µF，含偏压降容）",
+        "limit_display": "≥ 0.5µF（稳定性下限）",
+        "margin_frac": 12.909207683365626,
+        "severity": "ok",
+        "kind": "hard",
+        "why": "LDO 的内部补偿依赖输出电容；有效容值不足会破坏环路",
+        "source": "datasheet COUT / 有效容值条件（p.5 脚注）",
+        "warn_frac": 0.2,
+        "details": {}
+      },
+      {
+        "id": "esr_hi",
+        "label": "ESR 距上限",
+        "group": "稳定性",
+        "actual": 78.03806417016938,
+        "limit": 1.0,
+        "direction": "min",
+        "unit": "×",
+        "display": "500mΩ / 6.407mΩ = 78×",
+        "limit_display": "≥ 1×（500mΩ）",
+        "margin_frac": 77.03806417016938,
+        "severity": "ok",
+        "kind": "hard",
+        "why": "ESR 太高会把零点推进环路带宽内，稳定性变差",
+        "source": "datasheet COUT ESR 窗口上限；取 100kHz 处 ESR",
+        "warn_frac": 0.2,
+        "details": {
+          "esr_ohm": 0.006407129716976355,
+          "hi_ohm": 0.5,
+          "freq_hz": 100000.0
+        }
+      }
+    ],
+    "esr_freq_assumed": true
+  },
+  "parts": [
+    {
+      "role": "U",
+      "kind": "ldo",
+      "lcsc": "C2867572",
+      "mpn": "TLV76733DRVT",
+      "manufacturer": "TI(德州仪器)",
+      "value": "TLV76733DRVT",
+      "package": "WSON-6 (DRV)",
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "uuid": "b39e4cfe53f34cf0a316d6faf56dbb1c",
+      "symbolUuid": "4a0395eaa51d4cf5889d943ccc1f3c82",
+      "source": "TLV767 数据手册 SLVSE84D（TI，2021-07 修订）p.5 §6.3 Recommended Operating Conditions；p.6 §6.4 Thermal Information、§6.5 Electrical Characteristics；器件身份来自 EasyEDA 库记录 C2867572",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "datasheet_url": "https://www.ti.com/cn/lit/ds/symlink/tlv767.pdf",
+      "datasheet_pages": [
+        5,
+        6
+      ],
+      "has_dc_bias": false,
+      "has_esr": false
+    },
+    {
+      "lcsc": "C15849",
+      "mpn": "CL10A105KB8NNNC",
+      "manufacturer": "SAMSUNG(三星)",
+      "kind": "capacitor",
+      "value": "1uF",
+      "tolerance": "±10%",
+      "tolerance_frac": 0.1,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限按 3σ 处理并截断；MLCC 的容量分布随介质/批次变化，厂商未发布分布，故按规格限=3σ 的保守假设",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.03333333333333333,
+      "conditions": {
+        "package": "0603",
+        "dielectric": "X5R",
+        "voltage_rating": "50V"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码 F=±1%、额定电压码；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        50.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10A105KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10A105KB8NNN.do",
+        "part_number_queried": "CL10A105KB8NNN",
+        "part_number_note": "订货号 CL10A105KB8NNNC 末位为包装代码；厂方网页按基本型号 CL10A105KB8NNN 索引",
+        "points": 141,
+        "voltage_range_v": [
+          0.0,
+          50.0
+        ],
+        "curve_sha256": "752f9c2a0c92656f111025284eca6899761c8538452d3a6da4c3819044d6a3b1",
+        "sha256_html": "cf7cd464e2b43d3c1df877a318129732d6e85b1b81830c533a9ee0d7c56449f8",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
+      "esr_note": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 0.05032778600765009,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10A105KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10A105KB8NNN.do",
+        "part_number_queried": "CL10A105KB8NNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "79dcbce5a054775137b6deb04b2778c68f48ec74e37ee3e9cee1a2bae03933c9",
+        "sha256_html": "2d9305c9569318a1641fcbce4ba4fb7f414d63c66c68288ca1bcabeb0423f6fa",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
+      "role": "CIN"
+    },
+    {
+      "lcsc": "C15850",
+      "mpn": "CL21A106KAYNNNE",
+      "manufacturer": "SAMSUNG(三星)",
+      "kind": "capacitor",
+      "value": "10uF",
+      "tolerance": "±10%",
+      "tolerance_frac": 0.1,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限按 3σ 处理并截断；MLCC 的容量分布随介质/批次变化，厂商未发布分布，故按规格限=3σ 的保守假设",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.03333333333333333,
+      "conditions": {
+        "package": "0805",
+        "dielectric": "X5R",
+        "voltage_rating": "25V"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码 F=±1%、额定电压码；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        25.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL21A106KAYNNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL21A106KAYNNN.do",
+        "part_number_queried": "CL21A106KAYNNN",
+        "part_number_note": "订货号 CL21A106KAYNNNE 末位为包装代码；厂方网页按基本型号 CL21A106KAYNNN 索引",
+        "points": 121,
+        "voltage_range_v": [
+          0.0,
+          25.0
+        ],
+        "curve_sha256": "b389df8307dbd67638cc5a09870949e177561a0d887e581ba3f4c2fba1ea9138",
+        "sha256_html": "0c3b373b4ea671de4478fb143edfce99af8d722224a1952f6ab29cfa69790a2a",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
+      "esr_note": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 0.006407129716976355,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL21A106KAYNNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL21A106KAYNNN.do",
+        "part_number_queried": "CL21A106KAYNNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "a6e74f862c8ac40920681bdf5c863f47bad4dbb53b450ec86e1038d38adf22ad",
+        "sha256_html": "796fd97337bba38b30d90af18202174b5e9bb0e6ed0927011b597229a2ac60e4",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
+      "role": "COUT"
+    },
+    {
+      "lcsc": "C1525",
+      "mpn": "CL05B104KO5NNNC",
+      "manufacturer": "SAMSUNG(三星)",
+      "kind": "capacitor",
+      "value": "100nF",
+      "tolerance": "±10%",
+      "tolerance_frac": 0.1,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限按 3σ 处理并截断；MLCC 的容量分布随介质/批次变化，厂商未发布分布，故按规格限=3σ 的保守假设",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.03333333333333333,
+      "conditions": {
+        "package": "0402",
+        "dielectric": "X7R",
+        "voltage_rating": "16V"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码 F=±1%、额定电压码；目录为系列通用件，不含该型号单独规格页；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        16.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL05B104KO5NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL05B104KO5NNN.do",
+        "part_number_queried": "CL05B104KO5NNN",
+        "part_number_note": "订货号 CL05B104KO5NNNC 末位为包装代码；厂方网页按基本型号 CL05B104KO5NNN 索引",
+        "points": 101,
+        "voltage_range_v": [
+          0.0,
+          16.0
+        ],
+        "curve_sha256": "44eb44fcd15504aba9dc148cb16956bf9518a6b56dca72290419cd3681e1a780",
+        "sha256_html": "eabb604c0a497566853879dc48e21f7e0f0a6662e2888c91b8150e2f2be1d709",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
+      "esr_note": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 0.34080802594982507,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL05B104KO5NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL05B104KO5NNN.do",
+        "part_number_queried": "CL05B104KO5NNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "b7000bd6cf0fad78cb012dba299a1408530bf1f3cae3fd6d50d5d9a2a68fe5c0",
+        "sha256_html": "aa47c5175a606aa2aa507c7d06d7104b5a9a3a6eb98dff736c79d11920072916",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
+      "role": "CBYP"
+    }
+  ]
+}

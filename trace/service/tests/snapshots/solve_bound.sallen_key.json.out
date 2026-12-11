@@ -1,0 +1,423 @@
+# snapshot: solve_bound.sallen_key.json
+# argv: solve --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --r1-part C23008 --r2-part C23008 --c1-part C84723 --c2-part C1613 --opamp-part C398358 --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "result": {
+    "topology": "sallen_key",
+    "R1": 34000.0,
+    "R2": 34000.0,
+    "C1": 6.8e-09,
+    "C2": 3.3e-09,
+    "R1_human": "34kΩ",
+    "R2_human": "34kΩ",
+    "C1_human": "6.8nF",
+    "C2_human": "3.3nF",
+    "fc_target_hz": 1000.0,
+    "fc_actual_hz": 1001.3303188540012,
+    "fc_error_pct": 0.13303188540012342,
+    "f0_hz": 986.7157428370051,
+    "q_target": 0.707,
+    "q_actual": 0.7177397887389387,
+    "q_error_pct": 1.5190648852812974,
+    "zeta": 0.6966312970867823,
+    "dc_gain": 1.0,
+    "dc_gain_db": 0.0,
+    "rs_ohm": 100.0,
+    "rl_ohm": 1000000.0,
+    "vout_pk_v": 1.0,
+    "requirements": [
+      {
+        "name": "GBW",
+        "expr": "100*fc",
+        "value_hz": 100133.03188540012,
+        "unit": "Hz",
+        "status": "computed",
+        "source": "工程规则：GBW ≥ 100·fc（02 §3「器件规格接口」）；不是厂商判据"
+      },
+      {
+        "name": "SR",
+        "expr": "2*pi*fc*Vout_pk",
+        "value_v_per_s": 6291.543947056911,
+        "unit": "V/s",
+        "status": "computed",
+        "condition": "Vout_pk=1 V（正弦 @fc 的最大斜率）",
+        "source": "02 §3「器件规格接口」的 slew_rate 规则"
+      },
+      {
+        "name": "Iout",
+        "expr": "Vout_pk/Rl",
+        "value_a": 1e-06,
+        "unit": "A",
+        "status": "computed",
+        "condition": "Vout_pk=1 V, Rl=1e+06 Ω",
+        "source": "欧姆定律（负载电流）"
+      }
+    ],
+    "feasibility": "ok",
+    "warnings": [],
+    "errors": [],
+    "sensitivity": {
+      "dln_fc_dln_R1": -0.49924407022457057,
+      "dln_fc_dln_R2": -0.4992878080594464,
+      "dln_fc_dln_C1": -0.01491482228646351,
+      "dln_fc_dln_C2": -0.9850856769652894,
+      "dln_q_dln_C1": 0.5000000000998472,
+      "dln_q_dln_C2": -0.4999999999663497,
+      "note": "灵敏度 = d ln(y) / d ln(x)；R1/R2 各自一列，R1=R2 时 dln_fc_dln_R 是两颗同变的旧口径。fc 对 R 约为 −1（R 越大 fc 越低），Q 只由 C1/C2 比值决定",
+      "dln_fc_dln_R": -0.9985316363870921
+    },
+    "source": "analytic:H=1/(1+s*C2*(Rs+R1+R2)+s^2*R1*R2*C1*C2*(1+Rs/R1))",
+    "opamp_part": {
+      "role": "U",
+      "kind": "opamp",
+      "lcsc": "C398358",
+      "mpn": "TLV9061IDBVR",
+      "manufacturer": "TI(德州仪器)",
+      "value": "TLV9061IDBVR",
+      "package": "SOT-23-5",
+      "libraryUuid": "0819f05c4eef4c71ace90d822a990e87",
+      "uuid": "650f7b6d14684c9c84dd9656343ddc4e",
+      "symbolUuid": "4706f20efd334a2f83c44bdac97657ab",
+      "pins": {
+        "out": "1",
+        "in_plus": "3",
+        "in_minus": "4",
+        "vcc": "5",
+        "gnd": "2"
+      },
+      "pinNames": {
+        "1": "OUT",
+        "2": "V-",
+        "3": "IN+",
+        "4": "IN-",
+        "5": "V+"
+      },
+      "specs": {
+        "gbw_hz": 10000000.0,
+        "sr_v_per_s": 6500000.0,
+        "iout_a": 0.05,
+        "vsupply_min_v": 1.8,
+        "vsupply_max_v": 5.5,
+        "vos_v": 0.0016,
+        "ib_a": 5e-13
+      },
+      "source": "EasyEDA 器件库记录（C398358 / TLV9061IDBVR / SOT-23-5）+ 宿主 symbol 回读（引脚号-名映射）",
+      "verified": "library+symbol-readback",
+      "fetched_at": "2026-12-10",
+      "datasheet_url": "https://www.ti.com/cn/lit/ds/symlink/tlv9061.pdf",
+      "datasheet_pages": [],
+      "has_dc_bias": false
+    },
+    "opamp": {
+      "rows": [
+        {
+          "name": "GBW",
+          "required": 100133.03188540012,
+          "actual": 10000000.0,
+          "pass": true,
+          "note": ""
+        },
+        {
+          "name": "SR",
+          "required": 6291.543947056911,
+          "actual": 6500000.0,
+          "pass": true,
+          "note": ""
+        },
+        {
+          "name": "Iout",
+          "required": 1e-06,
+          "actual": 0.05,
+          "pass": true,
+          "note": ""
+        }
+      ],
+      "verdict": "match",
+      "note": "requirements 逐条都有实测值且全部满足；不适用的项已排除",
+      "source": "芯片库 C398358 TLV9061IDBVR（GBW/SR/Iout 取自库记录）"
+    }
+  },
+  "parts": [
+    {
+      "lcsc": "C23008",
+      "mpn": "0603WAF3402T5E",
+      "manufacturer": "UNI-ROYAL(厚声)",
+      "kind": "resistor",
+      "value": "34kΩ",
+      "tolerance": "±1%",
+      "tolerance_frac": 0.01,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限 ±1% 按 3σ 处理并截断；厚膜电阻工艺分布近似正态，规格限通常对应 3σ，厂商未发布分布",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.0033333333333333335,
+      "conditions": {
+        "package": "0603",
+        "construction": "厚膜",
+        "power": "100mW",
+        "max_voltage": "75V",
+        "tempco": "±100ppm/℃"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（阻值/精度/功率/耐压/温漂）+ UNI-ROYAL 0603 规格书 p.2 容差代码、p.5 Ratings、p.6 温度系数表（与 C21190 同一份规格书）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20200306/C422600_1E6D84923E4A46A82E41ADD87F860B5C.pdf",
+      "datasheet_pages": [
+        2,
+        5,
+        6
+      ],
+      "datasheet_sha256": "11cd644d5d8a34a6d12775afb80bf58d8fc11f0c3b700dbd0f7a59942ceaa5ef",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": false,
+      "dc_bias_status": "not_applicable",
+      "dc_bias_note": null,
+      "dc_bias_range": null,
+      "dc_bias_conditions": null,
+      "dc_bias_meta": null,
+      "has_esr": false,
+      "esr_status": null,
+      "esr_note": null,
+      "esr_range": null,
+      "esr_conditions": null,
+      "esr_at_100k_ohm": null,
+      "esr_meta": null,
+      "role": "R1"
+    },
+    {
+      "lcsc": "C23008",
+      "mpn": "0603WAF3402T5E",
+      "manufacturer": "UNI-ROYAL(厚声)",
+      "kind": "resistor",
+      "value": "34kΩ",
+      "tolerance": "±1%",
+      "tolerance_frac": 0.01,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限 ±1% 按 3σ 处理并截断；厚膜电阻工艺分布近似正态，规格限通常对应 3σ，厂商未发布分布",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.0033333333333333335,
+      "conditions": {
+        "package": "0603",
+        "construction": "厚膜",
+        "power": "100mW",
+        "max_voltage": "75V",
+        "tempco": "±100ppm/℃"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（阻值/精度/功率/耐压/温漂）+ UNI-ROYAL 0603 规格书 p.2 容差代码、p.5 Ratings、p.6 温度系数表（与 C21190 同一份规格书）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20200306/C422600_1E6D84923E4A46A82E41ADD87F860B5C.pdf",
+      "datasheet_pages": [
+        2,
+        5,
+        6
+      ],
+      "datasheet_sha256": "11cd644d5d8a34a6d12775afb80bf58d8fc11f0c3b700dbd0f7a59942ceaa5ef",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": false,
+      "dc_bias_status": "not_applicable",
+      "dc_bias_note": null,
+      "dc_bias_range": null,
+      "dc_bias_conditions": null,
+      "dc_bias_meta": null,
+      "has_esr": false,
+      "esr_status": null,
+      "esr_note": null,
+      "esr_range": null,
+      "esr_conditions": null,
+      "esr_at_100k_ohm": null,
+      "esr_meta": null,
+      "role": "R2"
+    },
+    {
+      "lcsc": "C84723",
+      "mpn": "CL10B682KB8NNNC",
+      "manufacturer": "SAMSUNG(三星)",
+      "kind": "capacitor",
+      "value": "6.8nF",
+      "tolerance": "±10%",
+      "tolerance_frac": 0.1,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限按 3σ 处理并截断；MLCC 的容量分布随介质/批次变化，厂商未发布分布，故按规格限=3σ 的保守假设",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.03333333333333333,
+      "conditions": {
+        "package": "0603",
+        "dielectric": "X7R",
+        "voltage_rating": "50V"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码、p.53 测试条件；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        50.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B682KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B682KB8NNN.do",
+        "part_number_queried": "CL10B682KB8NNN",
+        "part_number_note": "订货号 CL10B682KB8NNNC 末位为包装代码；厂方网页按基本型号 CL10B682KB8NNN 索引",
+        "points": 141,
+        "voltage_range_v": [
+          0.0,
+          50.0
+        ],
+        "curve_sha256": "c7af8a200d2001b0991a5c7db4787b2eec8368d365859604af1df5763dd575b6",
+        "sha256_html": "6401a36f8aa0ddb5500de1cab4075f29de2aaeb361649992588f25362f42d395",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
+      "esr_note": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 3.8772585273013744,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B682KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B682KB8NNN.do",
+        "part_number_queried": "CL10B682KB8NNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "03f3f7e59edbc13b269aea8ca22759ed2d21fc093e6ffb062349317e256f98aa",
+        "sha256_html": "ef9876c969981b7d7fb77ea943ff8dd22717d0b5ec5243e28a17c305ddf3850c",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
+      "role": "C1"
+    },
+    {
+      "lcsc": "C1613",
+      "mpn": "CL10B332KB8NNNC",
+      "manufacturer": "SAMSUNG(三星)",
+      "kind": "capacitor",
+      "value": "3.3nF",
+      "tolerance": "±10%",
+      "tolerance_frac": 0.1,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限按 3σ 处理并截断；MLCC 的容量分布随介质/批次变化，厂商未发布分布，故按规格限=3σ 的保守假设",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.03333333333333333,
+      "conditions": {
+        "package": "0603",
+        "dielectric": "X7R",
+        "voltage_rating": "50V"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（容值/精度/额定电压/介质）+ Samsung MLCC 目录 p.4 容差码、p.53 测试条件；偏压曲线取自三星器件页 DCBias 数据（weblib，见 dc_bias_meta）；ESR 曲线取自三星器件页 |Z|_R 数据（见 esr_meta）",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20160218/1457707763339.pdf",
+      "datasheet_pages": [
+        4,
+        53
+      ],
+      "datasheet_sha256": "96baebe4bd0ce363e87be28b5b003f511f1502e084a6fc4f02333ded56c808f6",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": true,
+      "dc_bias_status": "vendor_datasheet_curve",
+      "dc_bias_note": null,
+      "dc_bias_range": [
+        0.0,
+        50.0
+      ],
+      "dc_bias_conditions": "25℃ / 1kHz / 1Vrms",
+      "dc_bias_meta": {
+        "method": "vendor_web_datasheet_json",
+        "axis": "delta_c_percent",
+        "conditions": {
+          "temperature_c": 25.0,
+          "frequency_hz": 1000.0,
+          "ac_level_vrms": 1.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B332KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B332KB8NNN.do",
+        "part_number_queried": "CL10B332KB8NNN",
+        "part_number_note": "订货号 CL10B332KB8NNNC 末位为包装代码；厂方网页按基本型号 CL10B332KB8NNN 索引",
+        "points": 121,
+        "voltage_range_v": [
+          0.0,
+          50.0
+        ],
+        "curve_sha256": "9a09813df917bdbecacd030a4c53093b0e5d3439b938bfb256162bfae11657da",
+        "sha256_html": "0e18fbbfffb9b5fb1041cbb78a733fa7b4149b87d8b54efac99476654d657d04",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_dc_bias.py"
+      },
+      "has_esr": true,
+      "esr_status": "vendor_web_impedance_json",
+      "esr_note": null,
+      "esr_range": [
+        100.0,
+        6000000000.0
+      ],
+      "esr_conditions": "25℃ / 0Vdc / 0Vrms",
+      "esr_at_100k_ohm": 7.964371609520791,
+      "esr_meta": {
+        "method": "vendor_web_impedance_json",
+        "axis": "impedance_r_ohm_vs_frequency_hz",
+        "conditions": {
+          "temperature_c": 25.0,
+          "dc_bias_v": 0.0,
+          "ac_level_vrms": 0.0
+        },
+        "source_url": "https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL10B332KB8NNN",
+        "cross_checked_url": "https://product.samsungsem.com/cn/mlcc/CL10B332KB8NNN.do",
+        "part_number_queried": "CL10B332KB8NNN",
+        "points": 300,
+        "frequency_range_hz": [
+          100.0,
+          6000000000.0
+        ],
+        "curve_sha256": "c3c9560a25ec682fbada06cd777f6680bcac11113cb7c5eb9661fd442c17c790",
+        "sha256_html": "5ce5cfa18ba889a75d07dbc4319f0065d3505fba90f12d0ffb3635d77850e248",
+        "fetched_at": "2026-12-10",
+        "extractor": "tools/fetch_esr.py",
+        "note": "|Z|_R 块里的 R 曲线（chartList[1]），x 轴由 MHz 换算为 Hz；曲线是 25℃、0V 直流偏压、0A 交流条件下的典型值"
+      },
+      "role": "C2"
+    }
+  ]
+}

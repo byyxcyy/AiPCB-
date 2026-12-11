@@ -1,0 +1,11 @@
+# snapshot: solve.rc_lpf.text
+# argv: solve --topo rc_lpf --fc 1k --rs 100 --rl 1M
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: rc_lpf
+  R = 4.75kΩ   C = 33nF
+  fc: 目标 1000 Hz → 实际 999.231 Hz (-0.08%)
+  直流增益: 0.9952 (-0.04 dB)
+  灵敏度: dln(fc)/dln(R)=-0.975  dln(fc)/dln(C)=-1.000

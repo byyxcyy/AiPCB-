@@ -1,0 +1,20 @@
+# snapshot: simulate.sallen_key.text
+# argv: simulate --topo sallen_key --fc 1k --q 0.707 --rs 100 --rl 1M --vout-pk 1 --points 11 --mc 50 --no-png
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: sallen_key  R1=34kΩ R2=34kΩ  C1=6.8nF C2=3.3nF
+  容差 R1 ±1% ← 默认值（未绑定器件，非参数表）
+  容差 R2 ±1% ← 默认值（未绑定器件，非参数表）
+  容差 C1 ±10% ← 默认值（未绑定器件，非参数表）
+  容差 C2 ±10% ← 默认值（未绑定器件，非参数表）
+fc = 1001.33 Hz（名义）
+Monte Carlo n=50: fc p5=917.7  p50=1006  p95=1101 Hz（离散度 18.2%）
+  Q: p5=0.6723  p50=0.7268  p95=0.77（离散度 13.4%）
+  分布: R1 均匀（只知道限值，上限估计）；R2 均匀（只知道限值，上限估计）；C1 均匀（只知道限值，上限估计）；C2 均匀（只知道限值，上限估计）
+CSV: <OUT>/sallen_key_ac.csv
+  运放规格要求（requirements）：
+    - GBW 100*fc ≥ 100.1kHz
+    - SR 2*pi*fc*Vout_pk ≥ 0.006292 V/µs（Vout_pk=1 V（正弦 @fc 的最大斜率））
+    - Iout Vout_pk/Rl ≥ 0.001 mA（Vout_pk=1 V, Rl=1e+06 Ω）

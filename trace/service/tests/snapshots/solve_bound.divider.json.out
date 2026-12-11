@@ -1,0 +1,122 @@
+# snapshot: solve_bound.divider.json
+# argv: solve --topo divider --vin 5 --vout 3.4 --rl 1M --r1-part C23162 --r2-part C25804 --json
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "result": {
+    "topology": "divider",
+    "R1": 4700.0,
+    "R2": 10000.0,
+    "R1_human": "4.7kΩ",
+    "R2_human": "10kΩ",
+    "vin": 5.0,
+    "vout_target": 3.4,
+    "vout_actual": 3.390520105784227,
+    "vout_error_pct": -0.27882041811096403,
+    "rl_ohm": 1000000.0,
+    "i_divider_ma": 0.3401360544217687,
+    "p_divider_mw": 1.7006802721088434,
+    "feasibility": "ok",
+    "warnings": [],
+    "errors": [],
+    "source": "analytic:vout=vin*R2'/(R1+R2'), R2'=R2||RL"
+  },
+  "parts": [
+    {
+      "lcsc": "C23162",
+      "mpn": "0603WAF4701T5E",
+      "manufacturer": "UNI-ROYAL(厚声)",
+      "kind": "resistor",
+      "value": "4.7kΩ",
+      "tolerance": "±1%",
+      "tolerance_frac": 0.01,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限 ±1% 按 3σ 处理并截断；厚膜电阻工艺分布近似正态，规格限通常对应 3σ，厂商未发布分布",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.0033333333333333335,
+      "conditions": {
+        "package": "0603",
+        "construction": "厚膜",
+        "power": "100mW",
+        "max_voltage": "75V",
+        "tempco": "±100ppm/℃"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（阻值/精度/功率/耐压/温漂）+ UNI-ROYAL 0603 规格书 p.2 容差代码、p.5 Ratings、p.6 温度系数表",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20200306/C422600_1E6D84923E4A46A82E41ADD87F860B5C.pdf",
+      "datasheet_pages": [
+        2,
+        5,
+        6
+      ],
+      "datasheet_sha256": "11cd644d5d8a34a6d12775afb80bf58d8fc11f0c3b700dbd0f7a59942ceaa5ef",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": false,
+      "dc_bias_status": "not_applicable",
+      "dc_bias_note": null,
+      "dc_bias_range": null,
+      "dc_bias_conditions": null,
+      "dc_bias_meta": null,
+      "has_esr": false,
+      "esr_status": null,
+      "esr_note": null,
+      "esr_range": null,
+      "esr_conditions": null,
+      "esr_at_100k_ohm": null,
+      "esr_meta": null,
+      "role": "R1"
+    },
+    {
+      "lcsc": "C25804",
+      "mpn": "0603WAF1002T5E",
+      "manufacturer": "UNI-ROYAL(厚声)",
+      "kind": "resistor",
+      "value": "10kΩ",
+      "tolerance": "±1%",
+      "tolerance_frac": 0.01,
+      "tolerance_dist": {
+        "kind": "normal",
+        "source": "工程假设（非厂商数据）：规格限 ±1% 按 3σ 处理并截断；厚膜电阻工艺分布近似正态，规格限通常对应 3σ，厂商未发布分布",
+        "sigmas_at_limit": 3.0,
+        "truncate": true
+      },
+      "tolerance_sigma": 0.0033333333333333335,
+      "conditions": {
+        "package": "0603",
+        "construction": "厚膜",
+        "power": "100mW",
+        "max_voltage": "75V",
+        "tempco": "±100ppm/℃"
+      },
+      "source": "LCSC/EasyEDA 器件库记录（阻值/精度/功率/耐压/温漂）+ UNI-ROYAL 0603 规格书 p.2 容差代码、p.5 Ratings、p.6 温度系数表",
+      "datasheet_url": "https://atta.szlcsc.com/upload/public/pdf/source/20200306/C422600_1E6D84923E4A46A82E41ADD87F860B5C.pdf",
+      "datasheet_pages": [
+        2,
+        5,
+        6
+      ],
+      "datasheet_sha256": "11cd644d5d8a34a6d12775afb80bf58d8fc11f0c3b700dbd0f7a59942ceaa5ef",
+      "verified": "library+datasheet",
+      "fetched_at": "2026-12-10",
+      "has_dc_bias": false,
+      "dc_bias_status": "not_applicable",
+      "dc_bias_note": null,
+      "dc_bias_range": null,
+      "dc_bias_conditions": null,
+      "dc_bias_meta": null,
+      "has_esr": false,
+      "esr_status": null,
+      "esr_note": null,
+      "esr_range": null,
+      "esr_conditions": null,
+      "esr_at_100k_ohm": null,
+      "esr_meta": null,
+      "role": "R2"
+    }
+  ]
+}

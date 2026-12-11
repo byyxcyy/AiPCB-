@@ -113,6 +113,7 @@ trace/
 ├─ tools/fetch_esr.py        取厂商 ESR(f) 曲线（|Z|_R 的 R 曲线）→ 参数表（同一套核对）
 ├─ tools/verify_params.py    参数表与 EasyEDA 库记录逐项核对
 ├─ tools/panel_smoke.js      面板渲染冒烟（Node + 最小 DOM 垫片，无浏览器）
+├─ tools/snapshot_cli.py     批 A 基线快照：默认检查，--apply 重写（service/tests/snapshots/）
 ├─ data/
 │  ├─ topologies/*.json      拓扑契约：端口/变量/模型/有效域/已知问题/成熟度
 │  ├─ params/params.json     参数表：24 个常用料，值/条件/容差/分布/来源/日期/偏压曲线 + ESR 曲线
@@ -141,7 +142,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（448 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（452 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令

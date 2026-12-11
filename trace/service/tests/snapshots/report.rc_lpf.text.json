@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "<GENERATED_AT>",
+  "result": {
+    "topology": "rc_lpf",
+    "R": 4750.0,
+    "C": 3.3e-08,
+    "R_human": "4.75kΩ",
+    "C_human": "33nF",
+    "fc_target_hz": 1000.0,
+    "fc_actual_hz": 999.2305189996317,
+    "fc_error_pct": -0.07694810003682732,
+    "dc_gain": 0.9951734089665124,
+    "dc_gain_db": -0.04202473693563283,
+    "rs_ohm": 100.0,
+    "rl_ohm": 1000000.0,
+    "feasibility": "ok",
+    "warnings": [],
+    "errors": [],
+    "sensitivity": {
+      "dln_fc_dln_R": -0.9746543775797509,
+      "dln_fc_dln_C": -1.0000000000211215,
+      "note": "灵敏度 = d ln(fc) / d ln(x)；-1 表示严格反比"
+    },
+    "source": "analytic:fc=(Rs+R+Rl)/(2*pi*(Rs+R)*Rl*C)"
+  },
+  "extras": {
+    "sweep_points": 11,
+    "monte_carlo": {
+      "n": 50,
+      "seed": 20261210,
+      "tolerance": {
+        "R": 0.01,
+        "C": 0.1
+      },
+      "distribution": {
+        "R": {
+          "kind": "uniform",
+          "limit_frac": 0.01,
+          "sigmas_at_limit": null,
+          "truncate": null,
+          "extra_limit_frac": 0.0
+        },
+        "C": {
+          "kind": "uniform",
+          "limit_frac": 0.1,
+          "sigmas_at_limit": null,
+          "truncate": null,
+          "extra_limit_frac": 0.0
+        }
+      },
+      "shifts": {
+        "R": 1.0,
+        "C": 1.0
+      },
+      "fc_p05_hz": 919.8790792880753,
+      "fc_p50_hz": 1030.1258510073237,
+      "fc_p95_hz": 1103.818937958268,
+      "spread_pct": 17.85605695559667,
+      "model": "R = R0 × 1 × (1 + tol_R + extra_R)；C = C0 × 1 × (1 + tol_C + extra_C)",
+      "note": "R 均匀（只知道限值，上限估计）；C 均匀（只知道限值，上限估计）"
+    },
+    "topology_meta": {
+      "id": "topo.rc_lpf_1st",
+      "kind": "topology",
+      "title": "一阶 RC 低通",
+      "ports": [
+        {
+          "name": "IN",
+          "type": "analog",
+          "role": "source",
+          "z": "rs"
+        },
+        {
+          "name": "OUT",
+          "type": "analog",
+          "role": "load",
+          "z": "rl"
+        },
+        {
+          "name": "GND",
+          "type": "ground"
+        }
+      ],
+      "variables": {
+        "R": {
+          "unit": "ohm",
+          "range": [
+            10,
+            1000000
+          ],
+          "series": "E96"
+        },
+        "C": {
+          "unit": "F",
+          "range": [
+            1e-10,
+            1e-05
+          ],
+          "series": "E12"
+        }
+      },
+      "spec": {
+        "fc": "Hz",
+        "rs": "ohm",
+        "rl": "ohm"
+      },
+      "models": [
+        {
+          "name": "fc",
+          "expr": "(Rs+R+Rl)/(2*pi*(Rs+R)*Rl*C)",
+          "note": "Rl=inf 时退化为 1/(2*pi*(Rs+R)*C)"
+        },
+        {
+          "name": "dc_gain",
+          "expr": "Rl/(Rs+R+Rl)"
+        },
+        {
+          "name": "H",
+          "expr": "Zp/(Rs+R+Zp), Zp=Rl/(1+j*2*pi*f*Rl*C)"
+        }
+      ],
+      "requirements": {},
+      "validity": {
+        "f_max_hz": 100000,
+        "rules": [
+          "Rl >= 10*(Rs+R)，否则直流增益与 fc 都被负载拉偏",
+          "Rs <= R/10，否则源阻抗参与决定 fc"
+        ],
+        "assumptions": [
+          "集总参数",
+          "无寄生并联电容",
+          "线性时不变"
+        ]
+      },
+      "tradeoffs": {
+        "parts": 2,
+        "sensitivity": "fc ∝ 1/((Rs+R)·C)",
+        "tolerance": "±10% C → ±10% fc"
+      },
+      "known_issues": [
+        "忽略源/负载阻抗时 fc 偏低",
+        "高阻节点易受干扰"
+      ],
+      "maturity": "golden",
+      "maturity_note": "解析 + ngspice AC/瞬态对拍（9 条判据）+ 落图对账（8 条判据）+ 画布 deck 同构通过（v0.6）"
+    },
+    "params": [],
+    "operating_point": null,
+    "tolerances": {
+      "R": {
+        "display": "±1%",
+        "source": "默认值（未绑定器件，非参数表）",
+        "note": "R 容差未追溯到具体料"
+      },
+      "C": {
+        "display": "±10%",
+        "source": "默认值（未绑定器件，非参数表）",
+        "note": "C 容差未追溯到具体料"
+      }
+    }
+  },
+  "params": [],
+  "tolerances": {
+    "R": {
+      "display": "±1%",
+      "source": "默认值（未绑定器件，非参数表）",
+      "note": "R 容差未追溯到具体料"
+    },
+    "C": {
+      "display": "±10%",
+      "source": "默认值（未绑定器件，非参数表）",
+      "note": "C 容差未追溯到具体料"
+    }
+  },
+  "audit": {
+    "note": "所有数值来自求解器，未由语言模型估算",
+    "formula": "analytic:fc=(Rs+R+Rl)/(2*pi*(Rs+R)*Rl*C)",
+    "unknown_policy": "参数表缺失即 unknown，不默认 0"
+  }
+}

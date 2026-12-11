@@ -1,0 +1,7 @@
+# snapshot: simulate.divider.refused
+# argv: simulate --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
+# exit: 2
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+simulate 目前支持 rc_lpf / sallen_key（分压是 DC 问题，用 xcheck；LDO 是工作点判定，用 solve）

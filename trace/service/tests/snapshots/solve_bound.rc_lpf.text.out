@@ -1,0 +1,13 @@
+# snapshot: solve_bound.rc_lpf.text
+# argv: solve --topo rc_lpf --fc 1.45k --rs 100 --rl 1M --r-part C21190 --c-part C14663
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: rc_lpf
+  绑定 R = C21190 0603WAF1001T5E（1kΩ，±1%）
+  绑定 C = C14663 CC0603KRX7R9BB104（100nF，±10%）
+  R = 1kΩ   C = 100nF
+  fc: 目标 1450 Hz → 实际 1448.45 Hz (-0.11%)
+  直流增益: 0.9989 (-0.01 dB)
+  灵敏度: dln(fc)/dln(R)=-0.908  dln(fc)/dln(C)=-1.000

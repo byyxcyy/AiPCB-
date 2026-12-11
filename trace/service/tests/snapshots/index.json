@@ -1,0 +1,912 @@
+{
+  "schema": "trace.snapshots/1",
+  "generated_by": "trace 0.16.0",
+  "cases": {
+    "doctor.full.json": {
+      "name": "doctor.full.json",
+      "kind": "doctor",
+      "argv": [],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "doctor.full.text": {
+      "name": "doctor.full.text",
+      "kind": "doctor",
+      "argv": [],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "doctor.no_canvas.json": {
+      "name": "doctor.no_canvas.json",
+      "kind": "doctor",
+      "argv": [],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "doctor.no_canvas.text": {
+      "name": "doctor.no_canvas.text",
+      "kind": "doctor",
+      "argv": [],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "layout.divider.text": {
+      "name": "layout.divider.text",
+      "kind": "cli",
+      "argv": [
+        "layout",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.4",
+        "--rl",
+        "1M",
+        "--r1-part",
+        "C23162",
+        "--r2-part",
+        "C25804",
+        "--page",
+        "SNAP_PAGE",
+        "--report",
+        "snap_div"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "layout.ldo_stability.text": {
+      "name": "layout.ldo_stability.text",
+      "kind": "cli",
+      "argv": [
+        "layout",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850",
+        "--cin-part",
+        "C15849",
+        "--cbyp-part",
+        "C1525",
+        "--page",
+        "SNAP_PAGE",
+        "--report",
+        "snap_ldo"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "layout.rc_lpf.text": {
+      "name": "layout.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "layout",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1.45k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--r-part",
+        "C21190",
+        "--c-part",
+        "C14663",
+        "--page",
+        "SNAP_PAGE",
+        "--report",
+        "snap_rc"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "layout.sallen_key.text": {
+      "name": "layout.sallen_key.text",
+      "kind": "cli",
+      "argv": [
+        "layout",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--r1-part",
+        "C23008",
+        "--r2-part",
+        "C23008",
+        "--c1-part",
+        "C84723",
+        "--c2-part",
+        "C1613",
+        "--opamp-part",
+        "C398358",
+        "--page",
+        "SNAP_PAGE",
+        "--report",
+        "snap_sk"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "params.audit.text": {
+      "name": "params.audit.text",
+      "kind": "cli",
+      "argv": [
+        "params",
+        "audit"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "params.bias.text": {
+      "name": "params.bias.text",
+      "kind": "cli",
+      "argv": [
+        "params",
+        "bias",
+        "C19702",
+        "--voltage",
+        "5"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "params.esr.text": {
+      "name": "params.esr.text",
+      "kind": "cli",
+      "argv": [
+        "params",
+        "esr",
+        "C15850",
+        "--freq",
+        "100k"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "report.rc_lpf.text": {
+      "name": "report.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--points",
+        "11",
+        "--mc",
+        "50",
+        "--no-png",
+        "--report",
+        "snap_rc"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      },
+      "artifacts": [
+        "snap_rc.json",
+        "snap_rc.md"
+      ]
+    },
+    "simulate.divider.refused": {
+      "name": "simulate.divider.refused",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.3",
+        "--i-ma",
+        "1",
+        "--rl",
+        "1M"
+      ],
+      "exit": 2,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "simulate.ldo_stability.refused": {
+      "name": "simulate.ldo_stability.refused",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850"
+      ],
+      "exit": 2,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "simulate.rc_lpf.json": {
+      "name": "simulate.rc_lpf.json",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--points",
+        "11",
+        "--mc",
+        "50",
+        "--no-png",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "simulate.rc_lpf.text": {
+      "name": "simulate.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--points",
+        "11",
+        "--mc",
+        "50",
+        "--no-png"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "simulate.sallen_key.json": {
+      "name": "simulate.sallen_key.json",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--points",
+        "11",
+        "--mc",
+        "50",
+        "--no-png",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "simulate.sallen_key.text": {
+      "name": "simulate.sallen_key.text",
+      "kind": "cli",
+      "argv": [
+        "simulate",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--points",
+        "11",
+        "--mc",
+        "50",
+        "--no-png"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.divider.json": {
+      "name": "solve.divider.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.3",
+        "--i-ma",
+        "1",
+        "--rl",
+        "1M",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.divider.text": {
+      "name": "solve.divider.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.3",
+        "--i-ma",
+        "1",
+        "--rl",
+        "1M"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.ldo_stability.json": {
+      "name": "solve.ldo_stability.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.ldo_stability.text": {
+      "name": "solve.ldo_stability.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.rc_lpf.json": {
+      "name": "solve.rc_lpf.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.rc_lpf.text": {
+      "name": "solve.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.sallen_key.json": {
+      "name": "solve.sallen_key.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve.sallen_key.text": {
+      "name": "solve.sallen_key.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.divider.json": {
+      "name": "solve_bound.divider.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.4",
+        "--rl",
+        "1M",
+        "--r1-part",
+        "C23162",
+        "--r2-part",
+        "C25804",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.divider.text": {
+      "name": "solve_bound.divider.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.4",
+        "--rl",
+        "1M",
+        "--r1-part",
+        "C23162",
+        "--r2-part",
+        "C25804"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.ldo_stability.json": {
+      "name": "solve_bound.ldo_stability.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850",
+        "--cin-part",
+        "C15849",
+        "--cbyp-part",
+        "C1525",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.ldo_stability.text": {
+      "name": "solve_bound.ldo_stability.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850",
+        "--cin-part",
+        "C15849",
+        "--cbyp-part",
+        "C1525"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.rc_lpf.json": {
+      "name": "solve_bound.rc_lpf.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1.45k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--r-part",
+        "C21190",
+        "--c-part",
+        "C14663",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.rc_lpf.text": {
+      "name": "solve_bound.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1.45k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--r-part",
+        "C21190",
+        "--c-part",
+        "C14663"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.sallen_key.json": {
+      "name": "solve_bound.sallen_key.json",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--r1-part",
+        "C23008",
+        "--r2-part",
+        "C23008",
+        "--c1-part",
+        "C84723",
+        "--c2-part",
+        "C1613",
+        "--opamp-part",
+        "C398358",
+        "--json"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "solve_bound.sallen_key.text": {
+      "name": "solve_bound.sallen_key.text",
+      "kind": "cli",
+      "argv": [
+        "solve",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--r1-part",
+        "C23008",
+        "--r2-part",
+        "C23008",
+        "--c1-part",
+        "C84723",
+        "--c2-part",
+        "C1613",
+        "--opamp-part",
+        "C398358"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "xcheck.divider.text": {
+      "name": "xcheck.divider.text",
+      "kind": "cli",
+      "argv": [
+        "xcheck",
+        "--topo",
+        "divider",
+        "--vin",
+        "5",
+        "--vout",
+        "3.3",
+        "--i-ma",
+        "1",
+        "--rl",
+        "1M",
+        "--no-png"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0",
+        "ngspice": "ngspice-47"
+      }
+    },
+    "xcheck.ldo_stability.refused": {
+      "name": "xcheck.ldo_stability.refused",
+      "kind": "cli",
+      "argv": [
+        "xcheck",
+        "--topo",
+        "ldo_stability",
+        "--part",
+        "C2867572",
+        "--vin",
+        "5",
+        "--iout",
+        "0.5",
+        "--ta",
+        "25",
+        "--cout-part",
+        "C15850"
+      ],
+      "exit": 2,
+      "stream": "stderr",
+      "env": {
+        "trace": "0.16.0"
+      }
+    },
+    "xcheck.rc_lpf.text": {
+      "name": "xcheck.rc_lpf.text",
+      "kind": "cli",
+      "argv": [
+        "xcheck",
+        "--topo",
+        "rc_lpf",
+        "--fc",
+        "1k",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--ppd",
+        "2",
+        "--no-png"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0",
+        "ngspice": "ngspice-47"
+      }
+    },
+    "xcheck.sallen_key.text": {
+      "name": "xcheck.sallen_key.text",
+      "kind": "cli",
+      "argv": [
+        "xcheck",
+        "--topo",
+        "sallen_key",
+        "--fc",
+        "1k",
+        "--q",
+        "0.707",
+        "--rs",
+        "100",
+        "--rl",
+        "1M",
+        "--vout-pk",
+        "1",
+        "--ppd",
+        "2",
+        "--no-png"
+      ],
+      "exit": 0,
+      "stream": "stdout",
+      "env": {
+        "trace": "0.16.0",
+        "ngspice": "ngspice-47"
+      }
+    }
+  }
+}

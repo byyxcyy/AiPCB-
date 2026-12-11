@@ -1,0 +1,18 @@
+# snapshot: layout.divider.text
+# argv: layout --topo divider --vin 5 --vout 3.4 --rl 1M --r1-part C23162 --r2-part C25804 --page SNAP_PAGE --report snap_div
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+拓扑: divider  页面: PAGE-SNAPSHOT
+设计网表: 2 器件 / 3 网络 / 2 个板外边界
+  R1   R1   4.7kΩ    C23162  0603WAF4701T5E  lib=<LIB> dev=<DEV>
+  R2   R2   10kΩ     C25804  0603WAF1002T5E  lib=<LIB> dev=<DEV>
+  网络 VIN  电源     R1.1
+  网络 VOUT 输出端口   R1.2 R2.1
+  网络 GND  地      R2.2
+  板外（进 deck，不落图）: Vin=5V、Rl=1MΩ
+deck 交叉核对: 一致（要落的与仿的是同一组数）
+playbook: <OUT>/layout/snap_div/playbook.json（9 步：guard 1 / place 2 / connect 4 / save 1 / verify 1）
+plan: <OUT>/layout/snap_div/plan.json
+未写画布：加 --apply 才落图（先看计划，同意后再写）

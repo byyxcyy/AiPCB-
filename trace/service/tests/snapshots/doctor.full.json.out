@@ -1,0 +1,198 @@
+# snapshot: doctor.full.json
+# argv: 
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+{
+  "schema": "trace.doctor/1",
+  "ok": true,
+  "version": "<VERSION>",
+  "python": {
+    "version": "3.14.8",
+    "executable": "/usr/bin/python3"
+  },
+  "capabilities": {
+    "compute": true,
+    "simulate": true,
+    "canvas": true
+  },
+  "data": {
+    "root": "<REPO>/data",
+    "files": {
+      "topologies/rc_lpf.json": true,
+      "topologies/divider.json": true,
+      "topologies/sallen_key.json": true,
+      "topologies/ldo_stability.json": true,
+      "params/params.json": true,
+      "chips/opamps.json": true,
+      "chips/ldos.json": true
+    }
+  },
+  "params": {
+    "ok": true,
+    "path": "<PARAMS>/params.json",
+    "schema_version": 3,
+    "count": 24,
+    "known": 20,
+    "known_pct": 0.8333333333333334,
+    "tolerance_applicable": 20,
+    "applicable_known": 20,
+    "applicable_known_pct": 1.0,
+    "with_source": 24,
+    "with_datasheet_pages": 20,
+    "with_dc_bias": 10,
+    "with_esr": 10,
+    "with_distribution": 20,
+    "capacitors": 11,
+    "by_kind": {},
+    "audit": {
+      "ok": true,
+      "hard": [],
+      "warn_count": 1
+    }
+  },
+  "chips": {
+    "opamps": 1
+  },
+  "ldos": {
+    "count": 2,
+    "with_esr_window": 1
+  },
+  "easyeda": {
+    "path": "/opt/easyeda",
+    "source": "PATH",
+    "version": "easyeda-agent v1.25.2",
+    "configured": false,
+    "daemon": {
+      "ok": true,
+      "windows": 1,
+      "connector_version": "1.25.2",
+      "easyeda_version": "4.1.128",
+      "reason": null
+    },
+    "reason": null
+  },
+  "ngspice": {
+    "path": "/opt/ngspice",
+    "version": "ngspice-47",
+    "source": "PATH",
+    "reason": null
+  },
+  "checks": [
+    {
+      "id": "python",
+      "label": "python",
+      "status": "ok",
+      "display": "3.14.8"
+    },
+    {
+      "id": "trace",
+      "label": "trace",
+      "status": "ok",
+      "display": "0.16.0"
+    },
+    {
+      "id": "file:topologies/rc_lpf.json",
+      "label": "topologies/rc_lpf.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:topologies/divider.json",
+      "label": "topologies/divider.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:topologies/sallen_key.json",
+      "label": "topologies/sallen_key.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:topologies/ldo_stability.json",
+      "label": "topologies/ldo_stability.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:params/params.json",
+      "label": "params/params.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:chips/opamps.json",
+      "label": "chips/opamps.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "file:chips/ldos.json",
+      "label": "chips/ldos.json",
+      "status": "ok",
+      "display": "present"
+    },
+    {
+      "id": "params-coverage",
+      "label": "params 容差覆盖",
+      "status": "ok",
+      "display": "20/24 = 83%（目标 ≥80%）"
+    },
+    {
+      "id": "params-traceability",
+      "label": "params 溯源",
+      "status": "ok",
+      "display": "来源+日期 24/24，手册页码 20/24"
+    },
+    {
+      "id": "params-dc-bias",
+      "label": "params 偏压曲线",
+      "status": "warn",
+      "display": "10/11 只电容有曲线"
+    },
+    {
+      "id": "params-esr",
+      "label": "params ESR 曲线",
+      "status": "warn",
+      "display": "10/11 只电容有 ESR 曲线"
+    },
+    {
+      "id": "params-distribution",
+      "label": "params 容差分布",
+      "status": "ok",
+      "display": "20/24 条声明分布（其余 MC 用均匀）"
+    },
+    {
+      "id": "chips",
+      "label": "chips 芯片库",
+      "status": "ok",
+      "display": "1 条（库身份 + 引脚映射 + 库规格）"
+    },
+    {
+      "id": "ldos",
+      "label": "ldos LDO 芯片库",
+      "status": "ok",
+      "display": "2 条（1 条有 ESR 窗口）"
+    },
+    {
+      "id": "easyeda",
+      "label": "easyeda CLI",
+      "status": "ok",
+      "display": "/opt/easyeda"
+    },
+    {
+      "id": "daemon",
+      "label": "画布连接",
+      "status": "ok",
+      "display": "daemon 就绪（可落图/对账）"
+    },
+    {
+      "id": "ngspice",
+      "label": "ngspice",
+      "status": "ok",
+      "display": "ngspice-47  /opt/ngspice（PATH）"
+    }
+  ]
+}

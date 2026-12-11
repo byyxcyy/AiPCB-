@@ -1,0 +1,11 @@
+# snapshot: params.esr.text
+# argv: params esr C15850 --freq 100k
+# exit: 0
+# stream: stdout
+# env: trace=0.16.0
+### stdout
+C15850 CL21A106KAYNNNE @ 100000Hz: ESR = 6.407mΩ
+  曲线: 300 点，100–6e+09Hz，@ 25℃ / 0Vdc / 0Vrms（|Z|_R 的 R 曲线）
+  来源: https://weblib.samsungsem.com/mlcc/mlcc-ec-data-sheet.do?partNumber=CL21A106KAYNNN
+        曲线指纹 a6e74f862c8a…，取于 2026-12-10
+  同源核对: https://product.samsungsem.com/cn/mlcc/CL21A106KAYNNN.do（逐点一致）
