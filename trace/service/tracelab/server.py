@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import tempfile
 import time
@@ -23,9 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, panel, simulate, spice, ws, xcheck
-from .topologies import REGISTRY, get as get_topology
-from .units import parse
+from . import __version__, kernel, panel, spice, ws
+from .topologies import REGISTRY
 
 VERSION = __version__
 PANEL_DIR = Path(__file__).resolve().parents[2] / "panel"
@@ -66,84 +64,25 @@ _CSP = ("default-src 'self'; "
         "base-uri 'none'; frame-ancestors *")
 
 
-def _num(value, default=None):
-    if value is None or value == "":
-        if default is None:
-            raise ValueError("缺少参数")
-        return default
-    return parse(str(value))
-
-
-def _ohm(value, default=math.inf):
-    if value is None or value == "" or str(value).lower() == "inf":
-        return default
-    return parse(str(value))
+def _driver(topo: str):
+    """按 key 取统一适配器；HTTP 与 CLI 走同一条求解入口（A2）。"""
+    return kernel.default_registry().get(topo).driver
 
 
 def _solve(payload: dict) -> dict:
-    topo = payload["topo"]
-    mod = get_topology(topo)
-    if topo == "rc_lpf":
-        res = mod.solve(
-            fc=_num(payload["fc"]),
-            rs=_num(payload.get("rs"), 0.0),
-            rl=_ohm(payload.get("rl")),
-            c_series=payload.get("c_series", "E12"),
-            r_series=payload.get("r_series", "E96"),
-        )
-        return res.to_dict()
-    if topo == "divider":
-        res = mod.solve(
-            vin=_num(payload["vin"]), vout=_num(payload["vout"]),
-            r_total=_num(payload["r_total"]) if payload.get("r_total") else None,
-            i_ma=_num(payload["i_ma"]) if payload.get("i_ma") else None,
-            rl=_ohm(payload.get("rl")),
-        )
-        return res.to_dict()
-    if topo == "ldo_stability":
-        from .ldo import DEFAULT_ESR_FREQ_HZ, analyze
-        result, _ = analyze(
-            part=str(payload["part"]),
-            vin=_num(payload["vin"]),
-            iout=_num(payload["iout"]),
-            ta=_num(payload["ta"]),
-            cout_part=payload.get("cout_part") or None,
-            esr_freq_hz=_num(payload.get("esr_freq"), DEFAULT_ESR_FREQ_HZ),
-            esr_freq_explicit=bool(payload.get("esr_freq")))
-        return result
-    if topo == "sallen_key":
-        res = mod.solve(
-            fc=_num(payload["fc"]),
-            q=_num(payload["q"]),
-            rs=_num(payload.get("rs"), 0.0),
-            rl=_ohm(payload.get("rl")),
-            vout_pk=_num(payload["vout_pk"]) if payload.get("vout_pk") else None,
-            c_series=payload.get("c_series", "E12"),
-            r_series=payload.get("r_series", "E96"),
-        )
-        return res.to_dict()
-    raise KeyError(topo)
+    """统一求解：payload 的字段名与 CLI 的 dest 同名，语义由类的适配器决定。"""
+    topo = str(payload["topo"])
+    req = kernel.Request.from_mapping(topo, payload, source="http")
+    return _driver(topo).solve(req).result
 
 
 def _xcheck(payload: dict) -> dict:
-    res = _solve(payload)
+    topo = str(payload["topo"])
+    req = kernel.Request.from_mapping(topo, payload, source="http")
+    driver = _driver(topo)
+    result = driver.solve(req).result
     with tempfile.TemporaryDirectory(prefix="eda-xcheck-") as td:
-        if payload["topo"] == "rc_lpf":
-            out = xcheck.run_rc_lpf(
-                res["R"], res["C"], res["rs_ohm"],
-                float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
-                fmin=float(payload.get("fmin", 10)),
-                fmax=float(payload.get("fmax", 1e6)),
-                ppd=int(payload.get("ppd", 10)),
-                esl=float(payload.get("esl", 0)),
-                do_tran=not payload.get("no_tran", False),
-                workdir=Path(td))
-        else:
-            out = xcheck.run_divider(
-                res["vin"], res["R1"], res["R2"],
-                float("inf") if res["rl_ohm"] is None else res["rl_ohm"],
-                res["vout_actual"], workdir=Path(td))
-    return out
+        return driver.xcheck(req, result, [], Path(td))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -284,29 +223,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "result": _solve(payload)})
                 return
             if url.path == "/simulate":
-                res = _solve(payload)
-                rl_sim = (float("inf") if res["rl_ohm"] is None
-                          else res["rl_ohm"])
-                if payload["topo"] == "rc_lpf":
-                    sweep = simulate.ac_sweep(
-                        res["R"], res["C"], res["rs_ohm"], rl_sim,
-                        fmin=float(payload.get("fmin", 10)),
-                        fmax=float(payload.get("fmax", 1e6)),
-                        points=int(payload.get("points", 61)),
-                    )
-                elif payload["topo"] == "sallen_key":
-                    sweep = simulate.ac_sweep_sk(
-                        res["R1"], res["R2"], res["C1"], res["C2"],
-                        res["rs_ohm"], rl_sim,
-                        fmin=float(payload.get("fmin", 10)),
-                        fmax=float(payload.get("fmax", 1e6)),
-                        points=int(payload.get("points", 61)),
-                    )
-                else:
+                topo = str(payload["topo"])
+                req = kernel.Request.from_mapping(topo, payload, source="http")
+                driver = _driver(topo)
+                outcome = driver.solve(req)
+                res = outcome.result
+                sim = driver.simulate(req, res, outcome.parts)
+                if sim is None:
                     self._send(400, {"ok": False,
                                      "error": "HTTP /simulate 支持 rc_lpf / sallen_key"})
                     return
-                self._send(200, {"ok": True, "result": res, "sweep": sweep.to_dict()})
+                self._send(200, {"ok": True, "result": res,
+                                 "sweep": sim.sweep.to_dict()})
                 return
             if url.path == "/xcheck":
                 self._send(200, {"ok": True, "result": _solve(payload),

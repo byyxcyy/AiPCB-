@@ -1,10 +1,23 @@
-"""把求解结果整理成可审计的报告：每个数字带公式、来源、条件。"""
+"""把求解结果整理成可审计的报告：每个数字带公式、来源、条件。
+
+v0.17 批 A 第 2 步：类特有的那一节（例如 LDO 工作点/稳定性）与"未覆盖项"
+由类的适配器提供，本模块只负责通用排版——加一个类不需要改这里。
+"""
 
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+def _driver(topo):
+    """取类适配器；未知拓扑（历史报告）不报错，退回通用排版。"""
+    from . import kernel
+    try:
+        return kernel.default_registry().get(str(topo)).driver
+    except KeyError:
+        return None
 
 
 def design_report(result: dict, extras: dict | None = None) -> dict:
@@ -241,7 +254,7 @@ def _spice_md(s: dict) -> list[str]:
                          f"SPICE {tr['inrush_spice_a']*1e3:.4g} mA"
                          f"（Δ {tr['inrush_delta_pct']:+.3g}%）")
     op = s.get("op") or {}
-    if op and s.get("topology") == "divider":
+    if op and "vout_analytic" in op:
         lines.append(f"- 工作点: SPICE Vout={op['v_out']:.6g} V / "
                      f"解析 {op['vout_analytic']:.6g} V"
                      f"（Δ {op['vout_delta_pct']:+.3g}%）")
@@ -467,10 +480,12 @@ def to_markdown(report: dict) -> str:
     if not warns and not errs:
         lines.append("- ✅ 所有已实现判据通过")
     lines.append("")
-    if r.get("topology") == "ldo_stability":
-        lines.extend(_ldo_md(r))
+    driver = _driver(r.get("topology"))
+    section = driver.report_section(r) if driver else None
+    if section:
+        lines.extend(section)
         lines.append("")
-    req = ([] if r.get("topology") == "ldo_stability"
+    req = ([] if driver and driver.report_handles_requirements()
            else _requirements_md(r))
     if req:
         lines.extend(req)
@@ -524,16 +539,9 @@ def to_markdown(report: dict) -> str:
     lines.append("")
     lines.append("## 未覆盖项（本版不建模）")
     lines.append("")
-    if r.get("topology") == "ldo_stability":
-        for item in (
-            "相位裕度/环路增益：没有厂商的 A0/极点参数，本版不反推 PM；"
-            "稳定性只按手册声明的 COUT/ESR 窗口判定（ADR-030）",
-            "ESR 的温度与直流偏压依赖：曲线是 25℃/0V 典型值；"
-            "Tj 升高与输出偏压下的 ESR 偏移未建模",
-            "负载瞬态、纹波、PSRR、噪声：未评估（只看直流工作点与稳定性窗口）",
-            "θJA 的板级差异：手册值来自 JEDEC 测试板；实际铜面积/层数/散热过孔未建模",
-            "芯片落图：符号、引脚映射与库身份回读未做（本版不写画布）",
-        ):
+    own_uncovered = driver.report_uncovered(r) if driver else None
+    if own_uncovered is not None:
+        for item in own_uncovered:
             lines.append(f"- {item}")
         return "\n".join(lines) + "\n"
     uncovered = ["温度漂移", "直流偏压降容", "寄生参数(ESL/ESR)", "EMC/干扰", "机械与散热"]

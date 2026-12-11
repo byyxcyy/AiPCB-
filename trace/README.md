@@ -124,8 +124,10 @@ trace/
 │  ├─ series.py              E12/E24/E96 取整与候选枚举
 │  ├─ params.py              参数表：校验、溯源、条件可比、容差分布、偏压曲线、审计
 │  ├─ chips.py               芯片库：运放引脚映射/库规格 + LDO 压差/热阻/窗口
+│  ├─ binding.py             输入绑定：料号→值、容差/分布、偏压/温度、位号、器件库身份
+│  ├─ kernel/                契约层：声明 TopologySpec / 结果信封 / 注册表 / 统一 Request（v0.17 批 A）
 │  ├─ ldo.py                 LDO 编排：芯片库 + 参数表（ESR/偏压）→ 判定
-│  ├─ topologies/            每个拓扑一个求解器/判定器（纯函数；ldo_stability 只吃数值）
+│  ├─ topologies/            每个拓扑一个求解器/判定器 + 统一适配器 TOPOLOGY（solve(Request)）
 │  ├─ simulate.py            AC 扫频 + 容差包络 + Monte Carlo（分布取自参数表）+ PNG
 │  ├─ netlist.py             模型 deck（求解结果 → SPICE）+ 画布 deck（connectivity → SPICE）
 │  ├─ spice.py               ngspice 定位/批处理/ASCII rawfile 解析
@@ -142,7 +144,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（488 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（509 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令

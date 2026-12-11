@@ -36,7 +36,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .. import series as es
+from .. import binding, series as es, units
+from ..kernel import Outcome, UnsupportedFeature
+from ..params import ParamError, ParamTable
+from ..units import parse
+from .base import Simulation, TopologyBase, reject_foreign
 
 # 有效域：超过这个频率，理想运放假设先于数学先失效（GBW 要求会 >10 MHz）
 F_MAX_HZ = 100_000.0
@@ -451,3 +455,287 @@ def _sens(fn, x: float, rel: float = 1e-6) -> float:
     y0 = fn(x)
     y1 = fn(x * (1 + rel))
     return math.log(y1 / y0) / math.log(1 + rel)
+
+
+# --------------------------------------------------------------------------
+# 统一适配器（v0.17 批 A 第 2 步）
+# --------------------------------------------------------------------------
+
+def _opamp_flags(req) -> dict:
+    return {k: getattr(req, k, None)
+            for k in ("opamp_gbw", "opamp_sr", "opamp_iout_ma")}
+
+
+def print_requirements(result: dict) -> None:
+    """requirements 是拓扑的输出，不是附注：能算的给数，算不了的写清缺什么。"""
+    reqs = result.get("requirements") or []
+    if not reqs:
+        return
+    print("  运放规格要求（requirements）：")
+    for r in reqs:
+        if r.get("status") == "not_applicable":
+            print(f"    - {r['name']}: 不适用（{r.get('reason') or '无此要求'}）")
+            continue
+        if r.get("status") != "computed":
+            print(f"    - {r['name']}: 未评估（{r.get('reason') or '缺条件'}）")
+            continue
+        if "value_hz" in r and r["value_hz"] is not None:
+            val = units.fmt(r["value_hz"], "Hz")
+        elif "value_v_per_s" in r and r["value_v_per_s"] is not None:
+            val = f"{r['value_v_per_s'] / 1e6:.4g} V/µs"
+        elif "value_a" in r and r["value_a"] is not None:
+            val = f"{r['value_a'] * 1e3:.4g} mA"
+        else:
+            val = "—"
+        cond = f"（{r['condition']}）" if r.get("condition") else ""
+        print(f"    - {r['name']} {r['expr']} ≥ {val}{cond}")
+    op = result.get("opamp")
+    if not op:
+        return
+    print("  candidate opamp:")
+    for row in op["rows"]:
+        mark = ("–" if row.get("applicable") is False
+                else {True: "✓", False: "✗", None: "?"}[row["pass"]])
+
+        def _f(v) -> str:
+            if v is None:
+                return "—"
+            if row["name"] == "GBW":
+                return units.fmt(v, "Hz")
+            if row["name"] == "SR":
+                return f"{v / 1e6:.4g} V/µs"
+            if row["name"] == "Iout":
+                return f"{v * 1e3:.4g} mA"
+            return f"{v:.4g}"
+        print(f"    {mark} {row['name']}: 实测 {_f(row['actual'])} / "
+              f"要求 {_f(row['required'])}"
+              + (f"  {row['note']}" if row.get("note") else ""))
+    print(f"  规格匹配结论: {op['verdict']}（{op['note']}）")
+    if op.get("source"):
+        print(f"  规格来源: {op['source']}")
+
+
+class Topology(TopologyBase):
+    """Sallen-Key 二阶低通：求解 + 扫频/MC + 对拍 + 落图 + requirements。"""
+
+    key = "sallen_key"
+    can_xcheck = True
+    can_deck = True
+    roles = ("R1", "R2", "C1", "C2")
+    can_simulate = True
+
+    def solve(self, req):
+        reject_foreign(req)
+        if getattr(req, "bias_v", None) is not None:
+            raise ParamError("--bias-v 只支持单电容 rc_lpf：SK 有两颗电容、"
+                             "偏压工作点要逐颗给，本版未接入（unknown ≠ 1.0）")
+        if req.get("r_part") or req.get("c_part"):
+            raise ParamError(
+                "sallen_key 请用 --r1-part/--r2-part/--c1-part/--c2-part 逐颗绑定；"
+                "--r-part/--c-part 属 rc_lpf（四元件才唯一确定 fc 与 Q）")
+        if not req.get("q"):
+            raise ParamError("--topo sallen_key 需要 --q（品质因数，如 0.707）："
+                             "不猜默认值，Q 决定通带平坦度与过冲")
+        # 绑定真实料：四颗必须齐全，值原样使用（ADR-010）。
+        # 只绑一部分时，剩下的由反解产生，"哪颗是选的、哪颗是算的"就分不清了。
+        sk_parts = {role: req.get(f"{role.lower()}_part")
+                    for role in ("R1", "R2", "C1", "C2")}
+        bound = {role: lcsc for role, lcsc in sk_parts.items() if lcsc}
+        parts: list[dict] = []
+        if bound and len(bound) != 4:
+            missing = [r for r in sk_parts if not sk_parts[r]]
+            raise ParamError(
+                "sallen_key 绑定真实料必须四颗齐全（缺 "
+                + "、".join(f"--{r.lower()}-part" for r in missing)
+                + "）：四颗共同决定 fc 与 Q，只绑一部分时剩下的由反解产生，"
+                  "会把假设藏进结果")
+        sk_fixed: dict[str, float | None] = {r: None for r in sk_parts}
+        if bound:
+            table = ParamTable()
+            for role in ("R1", "R2", "C1", "C2"):
+                kind = "resistor" if role.startswith("R") else "capacitor"
+                value, prov = binding.bind_part(table, sk_parts[role], kind, role)
+                sk_fixed[role] = value
+                parts.append(prov)
+        res = solve(
+            fc=parse(req.get("fc")), q=parse(req.get("q")),
+            rs=parse(req.get("rs", "0")), rl=binding.rl(req.get("rl", "inf")),
+            vout_pk=parse(req.vout_pk) if req.get("vout_pk") else None,
+            c_range=(parse(req.get("c_min", "100p")),
+                     parse(req.get("c_max", "10u"))),
+            r_range=(parse(req.get("r_min", "10")),
+                     parse(req.get("r_max", "1M"))),
+            c_series=req.get("c_series", "E12"),
+            r_series=req.get("r_series", "E96"),
+            r1_fixed=sk_fixed["R1"], r2_fixed=sk_fixed["R2"],
+            c1_fixed=sk_fixed["C1"], c2_fixed=sk_fixed["C2"],
+        )
+        result = res.to_dict()
+        opamp_flags = _opamp_flags(req)
+        chip = binding.opamp_from_args(req)
+        if chip is not None or any(v is not None for v in opamp_flags.values()):
+            if chip is not None:
+                result["opamp_part"] = chip.provenance()
+            if result.get("feasibility") != "infeasible":
+                explicit = any(v is not None for v in opamp_flags.values())
+                result["opamp"] = check_opamp(
+                    result,
+                    gbw_hz=(parse(opamp_flags["opamp_gbw"])
+                            if opamp_flags["opamp_gbw"] else
+                            (None if explicit or chip is None
+                             else chip.specs["gbw_hz"])),
+                    sr_v_per_us=(opamp_flags["opamp_sr"] if explicit or chip is None
+                                 else chip.specs["sr_v_per_s"] / 1e6),
+                    iout_a=(opamp_flags["opamp_iout_ma"] * 1e-3
+                            if opamp_flags["opamp_iout_ma"] is not None else
+                            (None if explicit or chip is None
+                             else chip.specs["iout_a"])))
+                result["opamp"]["source"] = (
+                    f"CLI --opamp-*（覆盖芯片库 {chip.lcsc}）" if explicit and chip
+                    else (f"芯片库 {chip.lcsc} {chip.mpn}"
+                          "（GBW/SR/Iout 取自库记录）") if chip
+                    else "CLI --opamp-*（未绑定芯片库）")
+        return Outcome(
+            binding.apply_operating_point(
+                req, result, parts, None,
+                temp_note="SK 的 fc 由 RC 乘积决定、Q 由 C1/C2 比值决定；"
+                          "温度只作为电阻的额外不确定度，本版未进 MC；"
+                          "电容 TCC 未建模"), parts)
+
+    def render_solve(self, result, parts):
+        refs = (f"R1 = R2 = {result['R1_human']}"
+                if abs(result["R1"] - result["R2"]) <= 1e-9 * abs(result["R1"])
+                else f"R1 = {result['R1_human']}   R2 = {result['R2_human']}")
+        print(f"  {refs}   C1 = {result['C1_human']}   C2 = {result['C2_human']}")
+        print(f"  fc: 目标 {result['fc_target_hz']:.6g} Hz → 实际 "
+              f"{result['fc_actual_hz']:.6g} Hz ({result['fc_error_pct']:+.2f}%)；"
+              f"f0={result['f0_hz']:.6g} Hz")
+        print(f"  Q : 目标 {result['q_target']:.4g} → 实际 {result['q_actual']:.4g}"
+              f" ({result['q_error_pct']:+.2f}%)；ζ={result['zeta']:.4g}")
+        print(f"  直流增益: {result['dc_gain']:.4f}（理想跟随器；Rl 只进输出电流要求）")
+        s = result["sensitivity"]
+        print(f"  灵敏度: dln(fc)/dln(R)={s['dln_fc_dln_R']:+.3f}  "
+              f"dln(fc)/dln(C1)={s['dln_fc_dln_C1']:+.3f}  "
+              f"dln(Q)/dln(C1)={s['dln_q_dln_C1']:+.3f}")
+        print_requirements(result)
+
+    def render_simulate_header(self, result):
+        print(f"拓扑: {result['topology']}  R1={result['R1_human']} "
+              f"R2={result['R2_human']}  C1={result['C1_human']} "
+              f"C2={result['C2_human']}")
+
+    def render_simulate_tail(self, result):
+        print_requirements(result)
+
+    def simulate(self, req, result, parts):
+        from .. import simulate as sim
+        table = ParamTable()
+        role_tol: dict[str, float] = {}
+        role_dist: dict[str, dict | None] = {}
+        tolerances: dict[str, dict] = {}
+        for role in ("R1", "R2", "C1", "C2"):
+            hit = next((p for p in parts if p["role"] == role), None)
+            rec = table.get(hit["lcsc"]) if hit else None
+            default = 0.01 if role.startswith("R") else 0.10
+            explicit = req.get("tol_r") if role.startswith("R") else req.get("tol_c")
+            value, src = binding.resolve_tol(explicit, rec, default, role)
+            dist = binding.resolve_dist(_dist_choice(req), rec)
+            if dist is not None:
+                src = dict(src, **{"dist": src.get("dist") or dist["kind"],
+                                   "dist_source": dist.get("source")})
+            role_tol[role] = value
+            role_dist[role] = dist
+            tolerances[role] = src
+
+        rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        sweep = sim.ac_sweep_sk(
+            result["R1"], result["R2"], result["C1"], result["C2"],
+            result["rs_ohm"], rl,
+            fmin=parse(req.get("fmin", "10")), fmax=parse(req.get("fmax", "1M")),
+            points=int(req.get("points", 61)), tol=role_tol)
+        mc = sim.monte_carlo_sk(
+            result["R1"], result["R2"], result["C1"], result["C2"],
+            result["rs_ohm"], rl, n=int(req.get("mc", 200)),
+            tol=role_tol, dists=role_dist)
+        title = (f"Sallen-Key LPF   R1={result['R1_human']} "
+                 f"R2={result['R2_human']}   C1={result['C1_human']} "
+                 f"C2={result['C2_human']}   fc={sweep.fc_nominal:.4g} Hz  "
+                 f"Q={result['q_actual']:.3g}")
+        header = (f"拓扑: {result['topology']}  R1={result['R1_human']} "
+                  f"R2={result['R2_human']}  C1={result['C1_human']} "
+                  f"C2={result['C2_human']}")
+        return Simulation(sweep=sweep, mc=mc, title=title, header=header,
+                          tolerances=tolerances)
+
+    def xcheck(self, req, result, parts, workdir):
+        from .. import xcheck
+        if parse(req.get("esl", "0")) > 0:
+            raise UnsupportedFeature(
+                "sallen_key 的解析模型没有 ESL 附加项："
+                "振铃来自二阶极点本身（Q>1/√2）")
+        rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        return xcheck.run_sallen_key(
+            result["R1"], result["R2"], result["C1"], result["C2"],
+            result["rs_ohm"], rl,
+            fmin=parse(req.get("fmin", "10")), fmax=parse(req.get("fmax", "1M")),
+            ppd=int(req.get("ppd", 10)), do_tran=not req.flag("no_tran"),
+            workdir=workdir, tol_pct=req.get("tol_pct"))
+
+    def deck(self, result):
+        from .. import netlist
+        rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        return netlist.sallen_key_deck(
+            result["R1"], result["R2"], result["C1"], result["C2"],
+            result["rs_ohm"], rl, fmin=10, fmax=1e6)
+
+    def xcheck_plot_title(self, result):
+        return (f"sallen_key  analytic vs ngspice   "
+                f"R1=R2={result.get('R1_human', '')}  "
+                f"C1={result.get('C1_human', '')}  "
+                f"C2={result.get('C2_human', '')}  Q={result.get('q_actual', 0):.3g}")
+
+    def margins(self, result, mc, parts, bias, topo_meta):
+        from .. import margins
+        return margins.for_sallen_key(result, mc, parts, None, topo_meta)
+
+    def design_roles(self, result, parts):
+        from ..design import DesignError
+        bound = {p["role"] for p in parts}
+        need = {"R1", "R2", "C1", "C2"}
+        if not need <= bound:
+            raise DesignError(
+                "Sallen-Key 落图要求四颗无源件 + 运放都绑定："
+                "--r1-part/--r2-part/--c1-part/--c2-part/--opamp-part。"
+                "缺任何一颗都意味着画布上有一个反解出来的值，那不是可采购的设计")
+        if not result.get("opamp_part"):
+            raise DesignError(
+                "Sallen-Key 落图需要 --opamp-part <LCSC>："
+                "运放没有料号就没有符号与引脚映射，不能拿通用符号顶替")
+        return ["R1", "R2", "C1", "C2", "U"]
+
+    def design(self, result, parts):
+        from .. import canvas, design
+        roles = self.design_roles(result, parts)
+        opamp = result["opamp_part"]
+        # 库身份是引脚映射的前提：器件库换了版本，symbol 可能换脚，
+        # 而芯片库里的映射是"当时回读过的"。不一致就停，不按旧映射硬接。
+        dev = canvas.resolve_devices([opamp["lcsc"]])[opamp["lcsc"]]
+        if (dev.get("uuid") != opamp.get("uuid")
+                or dev.get("libraryUuid") != opamp.get("libraryUuid")):
+            raise design.DesignError(
+                f"芯片库 {opamp['lcsc']} 的库身份与当前器件库不一致"
+                f"（库 {opamp.get('libraryUuid')}/{opamp.get('uuid')} vs "
+                f"当前 {dev.get('libraryUuid')}/{dev.get('uuid')}）："
+                "symbol 可能已换脚，先重新核对引脚映射再落图")
+        refs, notes = binding.alloc_refs(roles, canvas.used_designators())
+        return design.sallen_key_design(
+            result, refs=refs, part_meta=binding.part_meta(parts),
+            opamp=opamp, notes=notes)
+
+
+def _dist_choice(req):
+    value = req.get("dist")
+    return None if value in (None, "", "auto") else value
+
+
+TOPOLOGY = Topology()

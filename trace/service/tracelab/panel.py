@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from . import __version__, cli, margins, simulate, units, xcheck
 from .chips import ChipError, ChipTable
 from .params import ParamError, ParamTable
-from .topologies import get as get_topology
 from .topologies.sallen_key_lpf import fc3_of as sk_fc3, q_of as sk_q
 
 DEFAULT_RC = {
@@ -97,6 +96,12 @@ DECISIONS = [
     {"id": "ADR-017", "note": "偏压乘子是确定性工作点，必须显式给"},
     {"id": "ADR-018", "note": "容差分布是假设，报告必须写明来源"},
 ]
+
+
+def _driver(topo: str):
+    """按 key 取统一适配器（与 CLI / HTTP 同一条求解入口）。"""
+    from . import kernel
+    return kernel.default_registry().get(topo).driver
 
 
 def params_dir() -> Path:
@@ -228,22 +233,17 @@ def analyze(payload: dict) -> dict:
 
     if spec["topo"] == "rc_lpf":
         sweep, mc = _simulate_rc(spec, result, tol_info, dists)
-        t_sim = time.perf_counter()
-        margin_items = margins.for_rc_lpf(
-            result, mc, display_parts, (result.get("operating_point") or {}).get("bias"),
-            topo_meta)
     elif spec["topo"] == "sallen_key":
         sweep, mc = _simulate_sk(spec, result, tol_info, dists)
-        t_sim = time.perf_counter()
-        margin_items = margins.for_sallen_key(result, mc, display_parts, None, topo_meta)
-    elif spec["topo"] == "ldo_stability":
-        # 没有扫频/MC：LDO 判的是直流工作点 + 手册窗口。
-        # sweep/mc 显式 None，让前端与测试都能断言"没有假装仿真"（ADR-030）。
-        t_sim = time.perf_counter()
-        margin_items = margins.for_ldo(result, None, display_parts, None, topo_meta)
     else:
-        t_sim = time.perf_counter()
-        margin_items = margins.for_divider(result, None, display_parts, None, topo_meta)
+        # 分压是 DC、LDO 是工作点判定：都没有扫频/MC，显式 None，
+        # 让前端与测试都能断言"没有假装仿真"（ADR-030）。
+        sweep = mc = None
+    t_sim = time.perf_counter()
+    # 余量榜由类的适配器给（A2）：面板不再 if/elif 选 margins.for_*。
+    margin_items = _driver(spec["topo"]).margins(
+        result, mc, display_parts,
+        (result.get("operating_point") or {}).get("bias"), topo_meta)
 
     out = _base_payload(result, display_parts, spec, topo_meta, table, tol_info)
     out["sweep"] = sweep.to_dict() if sweep else None

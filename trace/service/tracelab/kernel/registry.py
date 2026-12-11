@@ -1,14 +1,18 @@
 """拓扑注册表：按 ``key`` 发现模块，加载声明，双向校验。
 
-v0.17 批 A 第 1 步的边界：
+v0.17 批 A 的边界：
 
-- **不改调度**：``cli`` / ``server`` 仍走 ``topologies.REGISTRY``（A2 才收口）；
+- **A1 只加结构**；**A2 起调度走这里**：``cli`` / ``server`` / ``panel`` 按 key 取
+  ``driver``（模块里的 ``TOPOLOGY`` 适配器），不再写 ``if topo …``（按拓扑名分支）；
 - **双向校验**：有模块没声明、有声明没模块，都算漂移，加载即失败——
   这正是方案 §1 说的"JSON 是说明、代码才是事实"的病根；
 - 顺序固定（按 key 排序），结果可复现；没有缓存层，4 份小 JSON 直接读。
 
-模块只需要有一个可调用的 ``solve``；其余能力（simulate / deck / design / stress）
-由声明里的 ``capabilities`` 表达，未声明是 ``None``（unknown），不是 ``False``。
+模块只需要有一个可调用的 ``solve``（物理求解）；统一入口是 ``TOPOLOGY.solve(Request)``。
+没有 ``TOPOLOGY`` 的旧式模块仍可加载（A1 的测试与外部夹具），此时
+:attr:`LoadedTopology.driver` 为 ``None``——**这不是"不支持"，是"还没接适配器"**。
+其余能力（simulate / deck / design / stress）由声明里的 ``capabilities`` 表达，
+未声明是 ``None``（unknown），不是 ``False``。
 """
 
 from __future__ import annotations
@@ -23,22 +27,38 @@ from .spec import SpecError, TopologySpec, load_spec
 #: ``service/tracelab/kernel/registry.py`` → ``trace/data/topologies``
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "topologies"
 
+#: 模块里统一适配器的属性名（``TOPOLOGY.solve(Request) -> Outcome``）
+DRIVER_ATTRIBUTE = "TOPOLOGY"
+
 
 @dataclass(frozen=True)
 class LoadedTopology:
-    """一个类：声明（接口）+ 模块（物理）。"""
+    """一个类：声明（接口）+ 模块（物理）+ 可选适配器（统一入口）。"""
 
     key: str
     spec: TopologySpec
     module: Any
     registry_title: str = ""
+    driver: Any = None
 
     def supports(self, capability: str) -> bool | None:
         return self.spec.supports(capability)
 
     @property
     def solve(self):
+        """物理求解函数（旧签名，测试与模块内复用）。"""
         return getattr(self.module, "solve")
+
+    def solve_request(self, request):
+        """统一入口；没有适配器时给出可读错误，而不是静默走旧路径。"""
+        if self.driver is None:
+            raise SpecError(self.key, f"模块没有 {DRIVER_ATTRIBUTE} 适配器"
+                                      "（A2 要求每个类都提供统一 solve(Request)）")
+        return self.driver.solve(request)
+
+    def has(self, capability: str) -> bool:
+        """适配器是否真的提供了某项能力（``None``/缺失都算没有）。"""
+        return callable(getattr(self.driver, capability, None))
 
 
 class Registry:
@@ -98,6 +118,24 @@ def _normalize_modules(modules: Any) -> dict[str, Any]:
     return out
 
 
+def _validate_driver(key: str, module: Any) -> Any:
+    """校验模块适配器：key 必须一致，solve 必须可调用。
+
+    没写 ``TOPOLOGY`` 的模块保持可加载（兼容 A1 测试与外部夹具），
+    但一旦写了就必须自洽——声明与代码漂移在这里失败，而不是等面板点出错。
+    """
+    driver = getattr(module, DRIVER_ATTRIBUTE, None)
+    if driver is None:
+        return None
+    declared = getattr(driver, "key", None)
+    if declared != key:
+        raise SpecError(key, f"{DRIVER_ATTRIBUTE}.key={declared!r} 与模块 key 不一致")
+    solve = getattr(driver, "solve", None)
+    if not callable(solve):
+        raise SpecError(key, f"{DRIVER_ATTRIBUTE} 没有可调用的 solve(Request)")
+    return driver
+
+
 def load_registry(data_dir: Path | str | None = None, modules: Any = None) -> Registry:
     """加载并校验全部拓扑。
 
@@ -128,7 +166,8 @@ def load_registry(data_dir: Path | str | None = None, modules: Any = None) -> Re
         if not callable(solve):
             raise SpecError(key, "模块没有可调用的 solve()")
         spec = load_spec(key, directory)
-        entries[key] = LoadedTopology(key=key, spec=spec, module=module)
+        entries[key] = LoadedTopology(key=key, spec=spec, module=module,
+                                      driver=_validate_driver(key, module))
 
     return Registry(entries, directory)
 
@@ -136,3 +175,24 @@ def load_registry(data_dir: Path | str | None = None, modules: Any = None) -> Re
 def check_keys(registry: Registry, keys: Iterable[str]) -> list[str]:
     """返回缺失的 key 列表（给测试/诊断用，不抛错）。"""
     return sorted(set(keys) - set(registry.keys()))
+
+
+_DEFAULT_REGISTRY: Registry | None = None
+
+
+def default_registry() -> Registry:
+    """进程内默认注册表（4 份小 JSON + 模块导入，加载一次即可）。
+
+    注册表构造后只读，所以缓存安全；测试要验证"文件改了会失败"时直接调
+    :func:`load_registry`（不带缓存），不要依赖这里的单例。
+    """
+    global _DEFAULT_REGISTRY
+    if _DEFAULT_REGISTRY is None:
+        _DEFAULT_REGISTRY = load_registry()
+    return _DEFAULT_REGISTRY
+
+
+def reset_default_registry() -> None:
+    """清掉缓存（只给测试用；生产路径不需要）。"""
+    global _DEFAULT_REGISTRY
+    _DEFAULT_REGISTRY = None

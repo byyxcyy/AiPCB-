@@ -23,6 +23,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .. import binding
+from ..kernel import Outcome
+from ..params import ParamError
+from ..units import parse
+from .base import TopologyBase, reject_foreign
+
 # 工程判据（不是厂商判据，报告里逐条标注来源）
 DROPOUT_HEADROOM = 1.20      # 压差余量：headroom ≥ 1.2×Vdo 才算不紧张
 TJ_DERATING = 0.80           # 结温降额：Tj ≤ 0.8×Tj_max 才算有余量
@@ -387,3 +393,158 @@ def _verdict(rows: list[dict]) -> str:
     if any(r["pass"] is None for r in rows):
         return "incomplete"
     return "match"
+
+
+# --------------------------------------------------------------------------
+# 统一适配器（v0.17 批 A 第 2 步）
+# --------------------------------------------------------------------------
+
+def _fmt_vdo(v: float | None) -> str:
+    return "不可评估" if v is None else f"{v:.4g}V"
+
+
+def _stability_label(status: str) -> str:
+    return {"pass": "✅ 落在手册 ESR 窗口内",
+            "fail": "❌ 超出手册 ESR 窗口",
+            "not_evaluated": "— 不可评估（缺窗口或缺 ESR 数据）"}.get(status, status)
+
+
+#: 报告里 LDO 自己的"未覆盖项"（与 rc/sk 的通用清单不同）。
+_REPORT_UNCOVERED = (
+    "相位裕度/环路增益：没有厂商的 A0/极点参数，本版不反推 PM；"
+    "稳定性只按手册声明的 COUT/ESR 窗口判定（ADR-030）",
+    "ESR 的温度与直流偏压依赖：曲线是 25℃/0V 典型值；"
+    "Tj 升高与输出偏压下的 ESR 偏移未建模",
+    "负载瞬态、纹波、PSRR、噪声：未评估（只看直流工作点与稳定性窗口）",
+    "θJA 的板级差异：手册值来自 JEDEC 测试板；实际铜面积/层数/散热过孔未建模",
+    "芯片落图：符号、引脚映射与库身份回读未做（本版不写画布）",
+)
+
+
+class Topology(TopologyBase):
+    """LDO 稳定性：工作点判定（压差/结温/ESR 窗口），没有 AC 网表。"""
+
+    key = "ldo_stability"
+
+    def solve(self, req):
+        reject_foreign(req)
+        if (req.get("r_part") or req.get("c_part") or req.get("r1_part")
+                or req.get("r2_part")
+                or any(getattr(req, k, None) is not None
+                       for k in ("opamp_gbw", "opamp_sr", "opamp_iout_ma"))):
+            raise ParamError(
+                "ldo_stability 用 --part（LDO 芯片库）与 --cout-part（输出电容）；"
+                "--r-part/--c-part/--r1-part/--r2-part/--opamp-* 不适用")
+        if getattr(req, "bias_v", None) is not None:
+            raise ParamError("--bias-v 不适用于 ldo_stability：输出电容的偏压由 "
+                             "Vout 决定，工具会自动乘偏压降容")
+        if getattr(req, "temp", None) is not None:
+            raise ParamError("ldo_stability 用 --ta 给环境温度（结温由 Pd·θJA 算出），"
+                             "--temp 是 rc_lpf 的电阻温漂选项")
+        if not req.get("part"):
+            raise ParamError("--topo ldo_stability 需要 --part（LDO 的 LCSC 料号）："
+                             "压差/热阻/ESR 窗口都来自芯片库，不能猜")
+        for label in ("vin", "iout", "ta"):
+            if req.get(label) in (None, ""):
+                raise ParamError(f"--topo ldo_stability 需要 --{label}")
+        from .. import ldo as ldo_mod
+        freq = (parse(req.esr_freq) if req.get("esr_freq")
+                else ldo_mod.DEFAULT_ESR_FREQ_HZ)
+        result, parts = ldo_mod.analyze(
+            part=req.get("part"), vin=parse(req.get("vin")),
+            iout=parse(req.get("iout")), ta=parse(req.get("ta")),
+            cout_part=req.get("cout_part"),
+            cin_part=req.get("cin_part"), cbyp_part=req.get("cbyp_part"),
+            esr_freq_hz=freq,
+            esr_freq_explicit=bool(req.get("esr_freq")))
+        return Outcome(result, parts)
+
+    def infeasible_heading(self):
+        return "✗ 判定不通过"
+
+    def render_solve(self, result, parts):
+        print(f"  LDO: {result['part']['mpn']}（{result['part']['lcsc']}，"
+              f"{result['part']['package']}）  {result['vout_v']:g}V / "
+              f"{result['part']['iout_max_a']:g}A")
+        print(f"  工作点: Vin={result['vin_v']:g}V  Iout={result['iout_a']:g}A  "
+              f"Ta={result['ta_c']:g}℃")
+        print(f"  压差: Vin−Vout={result['headroom_v']:.4g}V，手册上限 "
+              f"{_fmt_vdo(result['dropout_v'])}"
+              + (f"（余量 {result['dropout_margin_pct']:+.1f}%）"
+                 if result.get("dropout_margin_pct") is not None else ""))
+        print(f"  功耗/结温: Pd={result['pd_w']:.4g}W，Tj={result['tj_c']:.1f}℃ / "
+              f"{result['tj_max_c']:g}℃（余量 {result['tj_margin_c']:.1f}℃）")
+        if result.get("cout_uf") is not None:
+            print(f"  输出电容: {result['cout_uf']:.4g}µF"
+                  + (f"（含偏压降容 {result['cout_eff_uf']:.4g}µF）"
+                     if result.get("cout_eff_uf") is not None else ""))
+        else:
+            print("  输出电容: 未绑定（--cout-part）")
+        if result.get("esr_ohm") is not None:
+            win = result.get("esr_window_ohm")
+            print(f"  ESR: {result['esr_ohm']*1e3:.4g}mΩ @ "
+                  f"{result['esr_freq_hz']/1e3:.4g}kHz"
+                  + (f"（窗口 {win[0]*1e3:g}–{win[1]*1e3:g}mΩ，"
+                     f"余量 {result['esr_margin_pct']:+.1f}%）" if win else
+                     "（手册未给窗口）"))
+        print(f"  稳定性: {_stability_label(result['stability'])}")
+        for a in result.get("assumptions") or []:
+            print(f"  假设: {a}")
+
+    def xcheck(self, req, result, parts, workdir):
+        from ..kernel import UnsupportedFeature
+        raise UnsupportedFeature(
+            "ldo_stability 没有 AC/瞬态网表可对拍：它是工作点判定"
+            "（压差/结温/ESR 窗口），结论由 solve 给出")
+
+    def margins(self, result, mc, parts, bias, topo_meta):
+        from .. import margins
+        return margins.for_ldo(result, None, parts, None, topo_meta)
+
+    # ---- 落图 ----
+    def design_roles(self, result, parts):
+        from ..design import DesignError
+        if not result.get("cin_part"):
+            raise DesignError(
+                "LDO 落图要求输入电容 --cin-part <LCSC>：稳定性判据只看输出端，"
+                "但一张没有输入滤波的 LDO 图就是 10 §4 记的失败模式——"
+                "判据的输入 ≠ 设计的输入（v0.15 §10 拍板 1）")
+        if result.get("cout_uf") is None:
+            raise DesignError(
+                "LDO 落图要求输出电容 --cout-part <LCSC>：没有它就没有稳定性判定的对象")
+        roles = ["U", "CIN", "COUT"]
+        if result.get("cbyp_part"):
+            roles.append("CBYP")
+        return roles
+
+    def design(self, result, parts):
+        from .. import canvas, design
+        roles = self.design_roles(result, parts)
+        chip = result.get("part") or {}
+        # 库身份是引脚归属的前提：器件库换了版本，symbol 可能换脚，
+        # 而芯片库里的映射是"当时导出过的"。不一致就停（与 SK 同一条，ADR-026）。
+        dev = canvas.resolve_devices([chip["lcsc"]])[chip["lcsc"]]
+        if (dev.get("uuid") != chip.get("uuid")
+                or dev.get("libraryUuid") != chip.get("libraryUuid")):
+            raise design.DesignError(
+                f"芯片库 {chip['lcsc']} 的库身份与当前器件库不一致"
+                f"（库 {chip.get('libraryUuid')}/{chip.get('uuid')} vs "
+                f"当前 {dev.get('libraryUuid')}/{dev.get('uuid')}）："
+                "symbol 可能已换脚，先重跑 tools/symbol_pins.py 核对再落图")
+        refs, notes = binding.alloc_refs(roles, canvas.used_designators())
+        meta = binding.part_meta([p for p in parts if p.get("role") != "U"])
+        return design.ldo_design(result, refs=refs, part_meta=meta, notes=notes)
+
+    # ---- 报告 ----
+    def report_section(self, result):
+        from .. import report
+        return report._ldo_md(result)
+
+    def report_handles_requirements(self):
+        return True
+
+    def report_uncovered(self, result):
+        return list(_REPORT_UNCOVERED)
+
+
+TOPOLOGY = Topology()

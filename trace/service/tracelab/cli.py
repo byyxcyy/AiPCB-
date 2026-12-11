@@ -12,104 +12,27 @@ import math
 import sys
 from pathlib import Path
 
-from . import (__version__, canvas, design, netlist, playbook, reconcile,
-               report, simulate, spice, units, xcheck)
+from . import (__version__, binding, canvas, design, kernel, netlist,
+               playbook, reconcile, report, simulate, spice, units, xcheck)
 from .chips import ChipError, ChipTable, LdoTable
-from .params import DATA_ROOT, ParamError, ParamTable, parse_tolerance
-from .topologies import REGISTRY, get as get_topology
+from .params import DATA_ROOT, ParamError, ParamTable
+from .topologies import REGISTRY
 from .units import UnitError, parse
 
 
-def _tol(text: str) -> float:
-    """容差既接受 0.01 也接受 1%。"""
-    t = text.strip()
-    if t.endswith("%"):
-        return float(t[:-1]) / 100.0
-    v = parse(t)
-    return v / 100.0 if v > 1 else v
-
-
-def _rl(text: str | None) -> float:
-    if text in (None, "", "inf", "INF"):
-        return math.inf
-    return parse(text)
+# 输入绑定层（v0.17 A2 移出到 binding.py）：这里保留旧私有名，
+# 既有调用点（面板/测试）原样可用；新代码直接用 binding.xxx。
+_tol = binding.tol
+_rl = binding.rl
+_topology_meta = binding.topology_meta
+_bind_part = binding.bind_part
+_resolve_tol = binding.resolve_tol
+_resolve_dist = binding.resolve_dist
+_fmt_pct = binding.fmt_pct
 
 
 def _dump(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
-
-
-def _topology_meta(topo: str) -> dict:
-    path = DATA_ROOT / "topologies" / f"{topo}.json"
-    if not path.exists():
-        return {}
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _bind_part(table: ParamTable, lcsc: str, kind: str, role: str) -> tuple[float, dict]:
-    """把 LCSC 编号换成真实值：类型必须对，值必须能解析。"""
-    rec = table.require(lcsc)
-    if rec.kind != kind:
-        raise ParamError(f"{lcsc} 是 {rec.kind}，不能当 {kind} 用")
-    try:
-        value = rec.numeric_value()
-    except ParamError as exc:
-        raise ParamError(f"{lcsc} 无法参与求解：{exc}") from exc
-    return value, rec.provenance(role)
-
-
-def _resolve_tol(explicit: str | None, rec, default: float, label: str
-                 ) -> tuple[float, dict]:
-    """容差优先用显式值，其次参数表，最后才是默认值——并在报告里写明来源。"""
-    out: dict
-    if explicit is not None:
-        val = _tol(explicit)
-        if rec is not None and rec.tolerance_frac is not None:
-            conflict = abs(val - rec.tolerance_frac) > 1e-9
-            source = (f"CLI 显式 {val*100:.4g}%（覆盖参数表 {rec.lcsc} {rec.tolerance}）"
-                      if conflict else
-                      f"CLI 显式 {val*100:.4g}%（与参数表 {rec.lcsc} 一致）")
-            out = {"display": _fmt_pct(val), "source": source,
-                   "note": f"{label} 容差被 CLI 覆盖，参数表值未生效" if conflict else None}
-        else:
-            out = {"display": _fmt_pct(val),
-                   "source": f"CLI 显式 {val*100:.4g}%（未绑定器件）", "note": None}
-    elif rec is not None:
-        val = rec.tolerance_frac
-        if val is None:
-            raise ParamError(
-                f"{rec.lcsc}（{rec.mpn}）容差未知，不参与容差分析；"
-                f"若确知请显式传 --tol-{label.lower()} 并说明来源")
-        out = {"display": _fmt_pct(val),
-               "source": f"参数表 {rec.lcsc}（{rec.tolerance}）", "note": None}
-    else:
-        val = default
-        out = {"display": _fmt_pct(val),
-               "source": "默认值（未绑定器件，非参数表）",
-               "note": f"{label} 容差未追溯到具体料"}
-    # 分布跟着器件走：容差是"限值"，分布是另一个假设（ADR-018）
-    if rec is not None:
-        dist = rec.distribution
-        if dist:
-            out["dist"] = ("normal（规格限 = "
-                           f"{dist.get('sigmas_at_limit', 3):g}σ，截断）"
-                           if dist["kind"] == "normal" else "uniform")
-            out["dist_source"] = dist["source"]
-    return val, out
-
-
-def _resolve_dist(choice: str | None, rec) -> dict | None:
-    """MC 分布：CLI 覆盖优先；否则用参数表声明；都没有 = uniform（默认口径）。"""
-    if choice == "uniform":
-        return {"kind": "uniform", "source": "CLI 显式指定 uniform"}
-    if choice == "normal":
-        return {"kind": "normal", "sigmas_at_limit": 3.0, "truncate": True,
-                "source": "CLI 显式指定：规格限按 3σ、截断"}
-    return rec.distribution if rec is not None else None
-
-
-def _fmt_pct(v: float) -> str:
-    return f"±{v*100:.4g}%"
 
 
 def _fmt_vdo(v: float | None) -> str:
@@ -384,362 +307,36 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
-def _tempco_ppm(rec) -> float | None:
-    """从参数表取温漂（ppm/℃）；specs 优先，其次解析 conditions.tempco。"""
-    val = (rec.specs or {}).get("tempco_ppm")
-    if val is not None:
-        return abs(float(val))
-    import re
-    text = str((rec.conditions or {}).get("tempco") or "")
-    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*ppm", text, re.I)
-    return abs(float(m.group(1))) if m else None
+_tempco_ppm = binding.tempco_ppm
+_resolve_bias = binding.resolve_bias
+_apply_operating_point = binding.apply_operating_point
+_opamp_from_args = binding.opamp_from_args
 
 
-def _resolve_bias(args: argparse.Namespace, parts: list[dict]) -> dict | None:
-    """偏压工作点 → 确定性乘子；只做可行性判定，不改数值。
-
-    ``--bias-v`` 必须和 ``--c-part`` 一起用：没有料号就查不到曲线，
-    缺曲线/超范围/温度不符时直接报错，不退化成 1.0（ADR-002/ADR-017）。
-    """
-    bias_v = getattr(args, "bias_v", None)
-    if bias_v is None:
-        return None
-    if args.topo != "rc_lpf":
-        raise ParamError("--bias-v 只对含电容的拓扑（rc_lpf）有意义")
-    c_part = next((p for p in parts if p["role"] == "C"), None)
-    if c_part is None:
-        raise ParamError("--bias-v 需要 --c-part：没有料号就查不到偏压曲线")
-    table = ParamTable()
-    rec = table.require(c_part["lcsc"])
-    ass = rec.dc_bias_assessment(float(bias_v), getattr(args, "temp", None))
-    if ass["factor"] is None:
-        raise ParamError(
-            f"{rec.lcsc} 在偏压 {float(bias_v):g}V 下不可评估：{ass['status']}。"
-            "不给工作点就按未评估处理；不允许默认 1.0")
-    return {"voltage_v": float(bias_v), "factor": float(ass["factor"]),
-            "rec": rec, "assessment": ass, "c_nominal": None, "fc_nominal": None}
+def _driver(topo: str):
+    """按 key 取统一适配器；声明/模块的漂移在注册表构造时已失败。"""
+    return kernel.default_registry().get(topo).driver
 
 
-def _apply_operating_point(args: argparse.Namespace, result: dict,
-                           parts: list[dict], bias: dict | None = None) -> dict:
-    """把偏压/温度的来源、条件与未建模项写进结果（数值已由求解器用 C_eff 算过）。
-
-    - 偏压乘子由调用方在求解前乘到 ``c_fixed`` 上，这样 R 是**按有效容值**选的；
-      这里只负责记录：标称 C、有效 C、曲线来源、工作点与警告。
-    - ``--temp`` 只把电阻温漂当额外不确定度（±ppm 没有方向，不改名义值）；
-      电容 TCC 没有数据，明确不建模。
-    """
-    topo = args.topo
-    temp = getattr(args, "temp", None)
-    if topo != "rc_lpf":
-        if bias is not None:
-            raise ParamError("--bias-v 只对含电容的拓扑（rc_lpf）有意义")
-        if temp is not None:
-            note = ("分压比由电阻比值决定；同种电阻同向漂移，一阶上温度不进结果"
-                    if topo == "divider" else
-                    "SK 的 fc 由 RC 乘积决定、Q 由 C1/C2 比值决定；"
-                    "温度只作为电阻的额外不确定度，本版未进 MC；电容 TCC 未建模")
-            result["operating_point"] = {"temperature_c": temp, "note": note}
-        return result
-    if bias is None and temp is None:
-        return result
-
-    table = ParamTable()
-    r_part = next((p for p in parts if p["role"] == "R"), None)
-    op: dict = {}
-    if temp is not None:
-        if r_part is None:
-            raise ParamError("--temp 需要 --r-part：没有绑定电阻就取不到 tempco")
-        rec_r = table.require(r_part["lcsc"])
-        ppm = _tempco_ppm(rec_r)
-        if ppm is None:
-            raise ParamError(f"{rec_r.lcsc} 缺 tempco，不能做温度修正（unknown ≠ 0）")
-        extra = ppm * 1e-6 * abs(temp - 25.0)
-        result["temperature_c"] = temp
-        result["tempco_ppm_per_c"] = ppm
-        result["tempco_extra_frac"] = extra
-        op.update({"temperature_c": temp, "tempco_ppm_per_c": ppm,
-                   "temperature_extra_fraction": extra,
-                   "temperature_note": ("温度只作为电阻的额外不确定度"
-                                        "（±ppm 无方向），不改名义值；"
-                                        "电容 TCC 无数据，未建模")})
-        if bias is None and any(p["role"] == "C" for p in parts):
-            result.setdefault("warnings", []).append(
-                "已给 --temp，但电容温度特性（TCC）未建模：C 仍用标称值")
-
-    if bias is not None:
-        C_nom = bias.get("c_nominal")
-        if C_nom is None:
-            raise ParamError("内部错误：偏压乘子没有作用到容值上")
-        rec_c = bias["rec"]
-        ass = bias["assessment"]
-        C_eff = float(result["C"])
-        fc_nom = bias.get("fc_nominal")
-        result["C_nominal"] = float(C_nom)
-        result["C_nominal_human"] = units.fmt(float(C_nom), "F")
-        result["C_eff_human"] = units.fmt(C_eff, "F")
-        result["C_human"] = result["C_nominal_human"]   # 对外显示标称（BOM/画布）
-        result.setdefault("warnings", []).append(
-            f"偏压 {bias['voltage_v']:g}V：C {result['C_nominal_human']} → "
-            f"{result['C_eff_human']}（保持率 {bias['factor']:.3f}）"
-            + (f"，fc {fc_nom:.4g} → {result['fc_actual_hz']:.4g} Hz"
-               if fc_nom else ""))
-        op["bias"] = {
-            "voltage_v": bias["voltage_v"],
-            "factor": bias["factor"],
-            "c_nominal_f": float(C_nom),
-            "c_effective_f": C_eff,
-            "lcsc": rec_c.lcsc,
-            "mpn": rec_c.mpn,
-            "curve_conditions": ass["curve_conditions"],
-            "curve_temperature_c": ass["curve_temperature_c"],
-            "temperature_c": None if temp is None else float(temp),
-            "source_url": ass["source_url"],
-            "curve_sha256": ass["curve_sha256"],
-            "interpolation": ass["interpolation"],
-            "status": ass["status"],
-            "note": ("确定性乘子（查表工作点）；曲线是厂商典型值，"
-                     "不含批次分布；本版未建 TCC×偏压耦合"),
-        }
-    result["operating_point"] = op
-    return result
-
-
-def _opamp_from_args(args: argparse.Namespace):
-    """--opamp-part → 芯片库条目（含引脚映射与库身份）。"""
-    lcsc = getattr(args, "opamp_part", None)
-    if not lcsc:
-        return None
-    return ChipTable().require(lcsc)
+def _request(args: argparse.Namespace) -> kernel.Request:
+    """CLI 的 Namespace → 统一请求（A2 的入口；A4 再由声明生成同名输入）。"""
+    return kernel.Request.from_namespace(args)
 
 
 def _solve_from_args(args: argparse.Namespace) -> tuple[dict, list[dict]]:
-    mod = get_topology(args.topo)
-    parts: list[dict] = []
-    r_fixed = c_fixed = None
-    r1_fixed = r2_fixed = None
-    r_part = getattr(args, "r_part", None)
-    c_part = getattr(args, "c_part", None)
-    r1_part = getattr(args, "r1_part", None)
-    r2_part = getattr(args, "r2_part", None)
-    opamp_flags = {k: getattr(args, k, None)
-                   for k in ("opamp_gbw", "opamp_sr", "opamp_iout_ma")}
-    if any(v is not None for v in opamp_flags.values()) and args.topo != "sallen_key":
-        raise ParamError("--opamp-* 只对 sallen_key 有意义：别的拓扑的 requirements 为空")
-    if getattr(args, "opamp_part", None) and args.topo != "sallen_key":
-        raise ParamError("--opamp-part 只对 sallen_key 有意义：别的拓扑没有运放")
-    if args.topo != "sallen_key" and (
-            getattr(args, "c1_part", None) or getattr(args, "c2_part", None)):
-        raise ParamError("--c1-part/--c2-part 只对 sallen_key 有意义")
-    # CIN/CBYP 是 LDO 落图用的两颗（只落图、不进判据）；别的拓扑没有输入/旁路角色
-    cin_part = getattr(args, "cin_part", None)
-    cbyp_part = getattr(args, "cbyp_part", None)
-    if args.topo != "ldo_stability" and (cin_part or cbyp_part):
-        raise ParamError("--cin-part/--cbyp-part 只对 ldo_stability 有意义"
-                         "（输入滤波/旁路电容是 LDO 落图的角色）")
-    # 偏压乘子必须在求解**前**乘到容值上：否则 R 是按标称 C 选的，
-    # 偏压一乘 fc 就跑掉（例如 10µF 在 5V 只剩 2.83µF，R 会小 3.5 倍）。
-    bias = None
-
-    if args.topo == "rc_lpf":
-        if r1_part or r2_part:
-            raise ParamError("--r1-part/--r2-part 用于 divider；rc_lpf 请用 --r-part/--c-part")
-        table = ParamTable() if (r_part or c_part) else None
-        if r_part:
-            r_fixed, prov = _bind_part(table, r_part, "resistor", "R")
-            parts.append(prov)
-        if c_part:
-            c_fixed, prov = _bind_part(table, c_part, "capacitor", "C")
-            parts.append(prov)
-        bias = _resolve_bias(args, parts)
-        if c_fixed is not None and bias is not None:
-            bias["c_nominal"] = float(c_fixed)
-            c_fixed = c_fixed * bias["factor"]
-        res = mod.solve(
-            fc=parse(args.fc), rs=parse(args.rs), rl=_rl(args.rl),
-            c_range=(parse(args.c_min), parse(args.c_max)),
-            r_range=(parse(args.r_min), parse(args.r_max)),
-            c_series=args.c_series, r_series=args.r_series,
-            r_fixed=r_fixed, c_fixed=c_fixed,
-        )
-        result = res.to_dict()
-    elif args.topo == "divider":
-        if r_part or c_part:
-            raise ParamError("分压请用 --r1-part/--r2-part；--r-part/--c-part 属于 rc_lpf")
-        table = ParamTable() if (r1_part or r2_part) else None
-        if r1_part:
-            r1_fixed, prov = _bind_part(table, r1_part, "resistor", "R1")
-            parts.append(prov)
-        if r2_part:
-            r2_fixed, prov = _bind_part(table, r2_part, "resistor", "R2")
-            parts.append(prov)
-        bias = _resolve_bias(args, parts)
-        res = mod.solve(
-            vin=parse(args.vin), vout=parse(args.vout),
-            r_total=parse(args.r_total) if args.r_total else None,
-            i_ma=parse(args.i_ma) if args.i_ma else None,
-            rl=_rl(args.rl), r_series=args.r_series,
-            r1_fixed=r1_fixed, r2_fixed=r2_fixed,
-        )
-        result = res.to_dict()
-    elif args.topo == "sallen_key":
-        if getattr(args, "bias_v", None) is not None:
-            raise ParamError("--bias-v 只支持单电容 rc_lpf：SK 有两颗电容、"
-                             "偏压工作点要逐颗给，本版未接入（unknown ≠ 1.0）")
-        if r_part or c_part:
-            raise ParamError(
-                "sallen_key 请用 --r1-part/--r2-part/--c1-part/--c2-part 逐颗绑定；"
-                "--r-part/--c-part 属 rc_lpf（四元件才唯一确定 fc 与 Q）")
-        if not getattr(args, "q", None):
-            raise ParamError("--topo sallen_key 需要 --q（品质因数，如 0.707）："
-                             "不猜默认值，Q 决定通带平坦度与过冲")
-        # 绑定真实料：四颗必须齐全，值原样使用（ADR-010）。
-        # 只绑一部分时，剩下的由反解产生，"哪颗是选的、哪颗是算的"就分不清了。
-        sk_parts = {role: getattr(args, f"{role.lower()}_part", None)
-                    for role in ("R1", "R2", "C1", "C2")}
-        bound = {role: lcsc for role, lcsc in sk_parts.items() if lcsc}
-        if bound and len(bound) != 4:
-            missing = [r for r in sk_parts if not sk_parts[r]]
-            raise ParamError(
-                "sallen_key 绑定真实料必须四颗齐全（缺 "
-                + "、".join(f"--{r.lower()}-part" for r in missing)
-                + "）：四颗共同决定 fc 与 Q，只绑一部分时剩下的由反解产生，"
-                  "会把假设藏进结果")
-        sk_fixed: dict[str, float | None] = {r: None for r in sk_parts}
-        if bound:
-            table = ParamTable()
-            for role in ("R1", "R2", "C1", "C2"):
-                kind = "resistor" if role.startswith("R") else "capacitor"
-                value, prov = _bind_part(table, sk_parts[role], kind, role)
-                sk_fixed[role] = value
-                parts.append(prov)
-        res = mod.solve(
-            fc=parse(args.fc), q=parse(args.q), rs=parse(args.rs), rl=_rl(args.rl),
-            vout_pk=parse(args.vout_pk) if getattr(args, "vout_pk", None) else None,
-            c_range=(parse(args.c_min), parse(args.c_max)),
-            r_range=(parse(args.r_min), parse(args.r_max)),
-            c_series=args.c_series, r_series=args.r_series,
-            r1_fixed=sk_fixed["R1"], r2_fixed=sk_fixed["R2"],
-            c1_fixed=sk_fixed["C1"], c2_fixed=sk_fixed["C2"],
-        )
-        result = res.to_dict()
-        chip = _opamp_from_args(args)
-        if chip is not None or any(v is not None for v in opamp_flags.values()):
-            if chip is not None:
-                result["opamp_part"] = chip.provenance()
-            if result.get("feasibility") != "infeasible":
-                explicit = any(v is not None for v in opamp_flags.values())
-                result["opamp"] = mod.check_opamp(
-                    result,
-                    gbw_hz=(parse(opamp_flags["opamp_gbw"])
-                            if opamp_flags["opamp_gbw"] else
-                            (None if explicit or chip is None
-                             else chip.specs["gbw_hz"])),
-                    sr_v_per_us=(opamp_flags["opamp_sr"] if explicit or chip is None
-                                 else chip.specs["sr_v_per_s"] / 1e6),
-                    iout_a=(opamp_flags["opamp_iout_ma"] * 1e-3
-                            if opamp_flags["opamp_iout_ma"] is not None else
-                            (None if explicit or chip is None
-                             else chip.specs["iout_a"])))
-                result["opamp"]["source"] = (
-                    f"CLI --opamp-*（覆盖芯片库 {chip.lcsc}）" if explicit and chip
-                    else (f"芯片库 {chip.lcsc} {chip.mpn}"
-                          "（GBW/SR/Iout 取自库记录）") if chip
-                    else "CLI --opamp-*（未绑定芯片库）")
-    elif args.topo == "ldo_stability":
-        if (r_part or c_part or r1_part or r2_part
-                or any(v is not None for v in opamp_flags.values())):
-            raise ParamError(
-                "ldo_stability 用 --part（LDO 芯片库）与 --cout-part（输出电容）；"
-                "--r-part/--c-part/--r1-part/--r2-part/--opamp-* 不适用")
-        if getattr(args, "bias_v", None) is not None:
-            raise ParamError("--bias-v 不适用于 ldo_stability：输出电容的偏压由 "
-                             "Vout 决定，工具会自动乘偏压降容")
-        if getattr(args, "temp", None) is not None:
-            raise ParamError("ldo_stability 用 --ta 给环境温度（结温由 Pd·θJA 算出），"
-                             "--temp 是 rc_lpf 的电阻温漂选项")
-        if not args.part:
-            raise ParamError("--topo ldo_stability 需要 --part（LDO 的 LCSC 料号）："
-                             "压差/热阻/ESR 窗口都来自芯片库，不能猜")
-        for label in ("vin", "iout", "ta"):
-            if getattr(args, label, None) in (None, ""):
-                raise ParamError(f"--topo ldo_stability 需要 --{label}")
-        from . import ldo as ldo_mod
-        freq = parse(args.esr_freq) if getattr(args, "esr_freq", None) else \
-            ldo_mod.DEFAULT_ESR_FREQ_HZ
-        result, parts = ldo_mod.analyze(
-            part=args.part, vin=parse(args.vin), iout=parse(args.iout),
-            ta=parse(args.ta), cout_part=args.cout_part,
-            cin_part=cin_part, cbyp_part=cbyp_part,
-            esr_freq_hz=freq,
-            esr_freq_explicit=bool(getattr(args, "esr_freq", None)))
-        return result, parts
-    else:
-        raise KeyError(args.topo)
-
-    if bias is not None and bias.get("c_nominal") is not None:
-        rl_val = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
-        bias["fc_nominal"] = mod.fc_of(result["R"], bias["c_nominal"],
-                                       float(result["rs_ohm"]), rl_val)
-    return _apply_operating_point(args, result, parts, bias), parts
-
-
-def _print_requirements(result: dict) -> None:
-    """requirements 是拓扑的输出，不是附注：能算的给数，算不了的写清缺什么。"""
-    reqs = result.get("requirements") or []
-    if not reqs:
-        return
-    print("  运放规格要求（requirements）：")
-    for r in reqs:
-        if r.get("status") == "not_applicable":
-            print(f"    - {r['name']}: 不适用（{r.get('reason') or '无此要求'}）")
-            continue
-        if r.get("status") != "computed":
-            print(f"    - {r['name']}: 未评估（{r.get('reason') or '缺条件'}）")
-            continue
-        if "value_hz" in r and r["value_hz"] is not None:
-            val = units.fmt(r["value_hz"], "Hz")
-        elif "value_v_per_s" in r and r["value_v_per_s"] is not None:
-            val = f"{r['value_v_per_s'] / 1e6:.4g} V/µs"
-        elif "value_a" in r and r["value_a"] is not None:
-            val = f"{r['value_a'] * 1e3:.4g} mA"
-        else:
-            val = "—"
-        cond = f"（{r['condition']}）" if r.get("condition") else ""
-        print(f"    - {r['name']} {r['expr']} ≥ {val}{cond}")
-    op = result.get("opamp")
-    if not op:
-        return
-    print("  candidate opamp:")
-    for row in op["rows"]:
-        mark = ("–" if row.get("applicable") is False
-                else {True: "✓", False: "✗", None: "?"}[row["pass"]])
-
-        def _f(v) -> str:
-            if v is None:
-                return "—"
-            if row["name"] == "GBW":
-                return units.fmt(v, "Hz")
-            if row["name"] == "SR":
-                return f"{v / 1e6:.4g} V/µs"
-            if row["name"] == "Iout":
-                return f"{v * 1e3:.4g} mA"
-            return f"{v:.4g}"
-        print(f"    {mark} {row['name']}: 实测 {_f(row['actual'])} / 要求 {_f(row['required'])}"
-              + (f"  {row['note']}" if row.get("note") else ""))
-    print(f"  规格匹配结论: {op['verdict']}（{op['note']}）")
-    if op.get("source"):
-        print(f"  规格来源: {op['source']}")
+    """统一求解入口：CLI 只做 I/O，拓扑知识在模块的 ``TOPOLOGY`` 里。"""
+    return _driver(args.topo).solve(_request(args)).as_tuple()
 
 
 def cmd_solve(args: argparse.Namespace) -> int:
     result, parts = _solve_from_args(args)
+    driver = _driver(result["topology"])
     if args.json:
         _dump({"result": result, "parts": parts} if parts else result)
         return 0 if result.get("feasibility") != "infeasible" else 2
 
     if result.get("feasibility") == "infeasible":
-        print("✗ 判定不通过" if args.topo == "ldo_stability" else "✗ 无解")
+        print(driver.infeasible_heading())
         for e in result.get("errors", []):
             print("  " + e)
         return 2
@@ -753,66 +350,7 @@ def cmd_solve(args: argparse.Namespace) -> int:
             print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}"
                   f"（{p.get('value') or '—'}，"
                   f"{p.get('tolerance') or '容差未知'}）")
-    if args.topo == "rc_lpf":
-        if result.get("C_nominal") is not None:
-            print(f"  R = {result['R_human']}   C = {result['C_nominal_human']}（标称）"
-                  f" → {result['C_eff_human']}（偏压后）")
-        else:
-            print(f"  R = {result['R_human']}   C = {result['C_human']}")
-        print(f"  fc: 目标 {result['fc_target_hz']:.6g} Hz → 实际 {result['fc_actual_hz']:.6g} Hz"
-              f" ({result['fc_error_pct']:+.2f}%)")
-        print(f"  直流增益: {result['dc_gain']:.4f} ({result['dc_gain_db']:+.2f} dB)")
-        s = result["sensitivity"]
-        print(f"  灵敏度: dln(fc)/dln(R)={s['dln_fc_dln_R']:+.3f}  "
-              f"dln(fc)/dln(C)={s['dln_fc_dln_C']:+.3f}")
-    elif args.topo == "sallen_key":
-        refs = (f"R1 = R2 = {result['R1_human']}"
-                if abs(result["R1"] - result["R2"]) <= 1e-9 * abs(result["R1"])
-                else f"R1 = {result['R1_human']}   R2 = {result['R2_human']}")
-        print(f"  {refs}   C1 = {result['C1_human']}   C2 = {result['C2_human']}")
-        print(f"  fc: 目标 {result['fc_target_hz']:.6g} Hz → 实际 {result['fc_actual_hz']:.6g} Hz"
-              f" ({result['fc_error_pct']:+.2f}%)；f0={result['f0_hz']:.6g} Hz")
-        print(f"  Q : 目标 {result['q_target']:.4g} → 实际 {result['q_actual']:.4g}"
-              f" ({result['q_error_pct']:+.2f}%)；ζ={result['zeta']:.4g}")
-        print(f"  直流增益: {result['dc_gain']:.4f}（理想跟随器；Rl 只进输出电流要求）")
-        s = result["sensitivity"]
-        print(f"  灵敏度: dln(fc)/dln(R)={s['dln_fc_dln_R']:+.3f}  "
-              f"dln(fc)/dln(C1)={s['dln_fc_dln_C1']:+.3f}  "
-              f"dln(Q)/dln(C1)={s['dln_q_dln_C1']:+.3f}")
-        _print_requirements(result)
-    elif args.topo == "ldo_stability":
-        print(f"  LDO: {result['part']['mpn']}（{result['part']['lcsc']}，"
-              f"{result['part']['package']}）  {result['vout_v']:g}V / "
-              f"{result['part']['iout_max_a']:g}A")
-        print(f"  工作点: Vin={result['vin_v']:g}V  Iout={result['iout_a']:g}A  "
-              f"Ta={result['ta_c']:g}℃")
-        print(f"  压差: Vin−Vout={result['headroom_v']:.4g}V，手册上限 "
-              f"{_fmt_vdo(result['dropout_v'])}"
-              + (f"（余量 {result['dropout_margin_pct']:+.1f}%）"
-                 if result.get("dropout_margin_pct") is not None else ""))
-        print(f"  功耗/结温: Pd={result['pd_w']:.4g}W，Tj={result['tj_c']:.1f}℃ / "
-              f"{result['tj_max_c']:g}℃（余量 {result['tj_margin_c']:.1f}℃）")
-        if result.get("cout_uf") is not None:
-            print(f"  输出电容: {result['cout_uf']:.4g}µF"
-                  + (f"（含偏压降容 {result['cout_eff_uf']:.4g}µF）"
-                     if result.get("cout_eff_uf") is not None else ""))
-        else:
-            print("  输出电容: 未绑定（--cout-part）")
-        if result.get("esr_ohm") is not None:
-            win = result.get("esr_window_ohm")
-            print(f"  ESR: {result['esr_ohm']*1e3:.4g}mΩ @ "
-                  f"{result['esr_freq_hz']/1e3:.4g}kHz"
-                  + (f"（窗口 {win[0]*1e3:g}–{win[1]*1e3:g}mΩ，"
-                     f"余量 {result['esr_margin_pct']:+.1f}%）" if win else
-                     "（手册未给窗口）"))
-        print(f"  稳定性: {_stability_label(result['stability'])}")
-        for a in result.get("assumptions") or []:
-            print(f"  假设: {a}")
-    else:
-        print(f"  R1 = {result['R1_human']}   R2 = {result['R2_human']}")
-        print(f"  Vout: 目标 {result['vout_target']:.4g} V → 实际 {result['vout_actual']:.4f} V"
-              f" ({result['vout_error_pct']:+.2f}%)")
-        print(f"  分压电流 {result['i_divider_ma']:.4g} mA，功耗 {result['p_divider_mw']:.4g} mW")
+    driver.render_solve(result, parts)
 
     for w in result.get("warnings", []):
         print(f"  ⚠ {w}")
@@ -833,80 +371,14 @@ def cmd_simulate(args: argparse.Namespace) -> int:
         for e in result.get("errors", []):
             print("  " + e)
         return 2
-    if args.topo not in ("rc_lpf", "sallen_key"):
+    driver = _driver(result["topology"])
+    sim = driver.simulate(_request(args), result, parts)
+    if sim is None:
         print("simulate 目前支持 rc_lpf / sallen_key（分压是 DC 问题，用 xcheck；"
               "LDO 是工作点判定，用 solve）")
         return 2
 
-    rl = float("inf") if result["rl_ohm"] is None else result["rl_ohm"]
-    table = ParamTable()
-    if args.topo == "rc_lpf":
-        r_rec = next((p for p in parts if p["role"] == "R"), None)
-        c_rec = next((p for p in parts if p["role"] == "C"), None)
-        rec_r = table.get(r_rec["lcsc"]) if r_rec else None
-        rec_c = table.get(c_rec["lcsc"]) if c_rec else None
-        tol_r, tol_r_src = _resolve_tol(args.tol_r, rec_r, 0.01, "R")
-        tol_c, tol_c_src = _resolve_tol(args.tol_c, rec_c, 0.10, "C")
-        dist_r = _resolve_dist(getattr(args, "dist", None), rec_r)
-        dist_c = _resolve_dist(getattr(args, "dist", None), rec_c)
-        if dist_r is not None:
-            tol_r_src = dict(tol_r_src, **{
-                "dist": tol_r_src.get("dist") or dist_r["kind"],
-                "dist_source": dist_r.get("source")})
-        if dist_c is not None:
-            tol_c_src = dict(tol_c_src, **{
-                "dist": tol_c_src.get("dist") or dist_c["kind"],
-                "dist_source": dist_c.get("source")})
-        tolerances = {"R": tol_r_src, "C": tol_c_src}
-    else:
-        # SK 四颗料各自有容差与分布：绑定真实料后不能再用一个 ±1%/±10% 顶四颗
-        role_tol: dict[str, float] = {}
-        role_dist: dict[str, dict | None] = {}
-        tolerances: dict[str, dict] = {}
-        for role in ("R1", "R2", "C1", "C2"):
-            hit = next((p for p in parts if p["role"] == role), None)
-            rec = table.get(hit["lcsc"]) if hit else None
-            default = 0.01 if role.startswith("R") else 0.10
-            explicit = args.tol_r if role.startswith("R") else args.tol_c
-            value, src = _resolve_tol(explicit, rec, default, role)
-            dist = _resolve_dist(getattr(args, "dist", None), rec)
-            if dist is not None:
-                src = dict(src, **{"dist": src.get("dist") or dist["kind"],
-                                   "dist_source": dist.get("source")})
-            role_tol[role] = value
-            role_dist[role] = dist
-            tolerances[role] = src
-
-    if args.topo == "rc_lpf":
-        # 偏压乘子作用在 C0 上；MC 的中心是 C0×factor，而不是已经乘过的 C
-        C_base = float(result.get("C_nominal", result["C"]))
-        bias = (result.get("operating_point") or {}).get("bias") or {}
-        shift_c = float(bias.get("factor", 1.0))
-        extra_r = float(result.get("tempco_extra_frac") or 0.0)
-        sweep = simulate.ac_sweep(result["R"], result["C"], result["rs_ohm"], rl,
-                                  fmin=parse(args.fmin), fmax=parse(args.fmax),
-                                  points=args.points, tol_r=tol_r, tol_c=tol_c)
-        mc = simulate.monte_carlo(result["R"], C_base, result["rs_ohm"], rl,
-                                  tol_r=tol_r, tol_c=tol_c, n=args.mc,
-                                  dist_r=dist_r, dist_c=dist_c,
-                                  shift_c=shift_c, extra_r=extra_r)
-        title = (f"RC LPF   R={result['R_human']}   C={result['C_human']}"
-                 f"   fc={sweep.fc_nominal:.4g} Hz")
-    else:
-        bias = {}
-        sweep = simulate.ac_sweep_sk(
-            result["R1"], result["R2"], result["C1"], result["C2"],
-            result["rs_ohm"], rl,
-            fmin=parse(args.fmin), fmax=parse(args.fmax),
-            points=args.points, tol=role_tol)
-        mc = simulate.monte_carlo_sk(
-            result["R1"], result["R2"], result["C1"], result["C2"],
-            result["rs_ohm"], rl, n=args.mc,
-            tol=role_tol, dists=role_dist)
-        title = (f"Sallen-Key LPF   R1={result['R1_human']} R2={result['R2_human']}"
-                 f"   C1={result['C1_human']} C2={result['C2_human']}"
-                 f"   fc={sweep.fc_nominal:.4g} Hz  Q={result['q_actual']:.3g}")
-
+    sweep, mc = sim.sweep, sim.mc
     outdir = Path(args.out or "out")
     outdir.mkdir(parents=True, exist_ok=True)
     stem = args.report or args.topo
@@ -920,14 +392,14 @@ def cmd_simulate(args: argparse.Namespace) -> int:
     png = None
     if not args.no_png:
         png = simulate.plot_png(
-            sweep, str(outdir / f"{stem}_ac.png"), title=title, mc=mc)
+            sweep, str(outdir / f"{stem}_ac.png"), title=sim.title, mc=mc)
 
     payload = {
         "solve": result,
         "sweep": sweep.to_dict(),
         "monte_carlo": mc,
         "params": parts,
-        "tolerances": tolerances,
+        "tolerances": sim.tolerances,
         "operating_point": result.get("operating_point"),
         "artifacts": {"csv": str(csv_path), "png": png},
     }
@@ -936,7 +408,7 @@ def cmd_simulate(args: argparse.Namespace) -> int:
                   "topology_meta": _topology_meta(args.topo),
                   "params": parts,
                   "operating_point": result.get("operating_point"),
-                  "tolerances": tolerances}
+                  "tolerances": sim.tolerances}
         r = report.design_report(result, extras)
         jp, mp = report.write(r, str(outdir), args.report)
         payload["artifacts"].update({"report_json": jp, "report_md": mp})
@@ -945,31 +417,30 @@ def cmd_simulate(args: argparse.Namespace) -> int:
         _dump(payload)
         return 0
 
-    if args.topo == "rc_lpf":
-        print(f"拓扑: {result['topology']}  R={result['R_human']} C={result['C_human']}")
-    else:
-        print(f"拓扑: {result['topology']}  R1={result['R1_human']} R2={result['R2_human']}"
-              f"  C1={result['C1_human']} C2={result['C2_human']}")
+    print(sim.header)
     for p in parts:
-        print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}（{p["value"]}，{p["tolerance"] or "容差未知"}）")
-    for name, src in tolerances.items():
+        print(f"  绑定 {p['role']} = {p['lcsc']} {p['mpn']}"
+              f"（{p['value']}，{p['tolerance'] or '容差未知'}）")
+    for name, src in sim.tolerances.items():
         print(f"  容差 {name} {src['display']} ← {src['source']}")
+    bias = (result.get("operating_point") or {}).get("bias") or {}
     if bias:
-        print(f"  偏压 {bias['voltage_v']:g}V: C {result.get('C_nominal_human', '?')} → "
+        print(f"  偏压 {bias['voltage_v']:g}V: "
+              f"C {result.get('C_nominal_human', '?')} → "
               f"{result.get('C_eff_human', '?')}（保持率 {bias['factor']:.3f}，"
               f"{bias['curve_conditions'] or '条件未知'}）")
     print(f"fc = {sweep.fc_nominal:.6g} Hz（{'按有效 C' if bias else '名义'}）")
-    print(f"Monte Carlo n={mc['n']}: fc p5={mc['fc_p05_hz']:.4g}  p50={mc['fc_p50_hz']:.4g}"
-          f"  p95={mc['fc_p95_hz']:.4g} Hz（离散度 {mc['spread_pct']:.1f}%）")
+    print(f"Monte Carlo n={mc['n']}: fc p5={mc['fc_p05_hz']:.4g}  "
+          f"p50={mc['fc_p50_hz']:.4g}  p95={mc['fc_p95_hz']:.4g} Hz"
+          f"（离散度 {mc['spread_pct']:.1f}%）")
     if "q_p05" in mc:
-        print(f"  Q: p5={mc['q_p05']:.4g}  p50={mc['q_p50']:.4g}  p95={mc['q_p95']:.4g}"
-              f"（离散度 {mc['q_spread_pct']:.1f}%）")
+        print(f"  Q: p5={mc['q_p05']:.4g}  p50={mc['q_p50']:.4g}  "
+              f"p95={mc['q_p95']:.4g}（离散度 {mc['q_spread_pct']:.1f}%）")
     print(f"  分布: {mc['note']}")
     print(f"CSV: {csv_path}")
     if png:
         print(f"PNG: {png}")
-    if args.topo == "sallen_key":
-        _print_requirements(result)
+    driver.render_simulate_tail(result)
     return 0
 
 
@@ -1031,7 +502,7 @@ def _print_xcheck(payload: dict) -> None:
                   f"（Δ {ac['fc_delta_pct']:+.4g}%）")
         else:
             print("  fc: 扫频范围内没有 −3 dB 穿越点（无法比较）")
-    if payload.get("op") and payload["topology"] != "divider":
+    if payload.get("op") and "dc_gain_analytic" in payload["op"]:
         op = payload["op"]
         print(f"  直流增益: 解析 {op['dc_gain_analytic']:.6f} / SPICE {op['dc_gain_spice']:.6f}"
               f"（Δ {op['dc_delta_pct']:+.4g}%）")
@@ -1047,7 +518,7 @@ def _print_xcheck(payload: dict) -> None:
         if tr["inrush_analytic_a"] is not None:
             print(f"  峰值浪涌电流: 解析 {tr['inrush_analytic_a']*1e3:.4g} mA /"
                   f" SPICE {tr['inrush_spice_a']*1e3:.4g} mA（Δ {tr['inrush_delta_pct']:+.4g}%）")
-    if payload["topology"] == "divider":
+    if payload.get("op") and "vout_analytic" in payload["op"]:
         op = payload["op"]
         print(f"工作点: SPICE Vout={op['v_out']:.6g} V，解析 {op['vout_analytic']:.6g} V"
               f"（Δ {op['vout_delta_pct']:+.6g}%）")
@@ -1073,11 +544,7 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
             print("  " + e)
         return 2
 
-    if args.topo == "ldo_stability":
-        print("✗ ldo_stability 没有 AC/瞬态网表可对拍：它是工作点判定"
-              "（压差/结温/ESR 窗口），结论由 solve 给出", file=sys.stderr)
-        return 2
-
+    driver = _driver(result["topology"])
     outdir = Path(args.out or "out")
     stem = args.report or f"xcheck_{args.topo}"
     workdir = outdir / "spice" / stem
@@ -1086,8 +553,11 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     tol = args.tol_pct
     canvas_info = None
     try:
+        if not driver.can_xcheck:
+            # 没有 AC/瞬态网表：让适配器给出一句可读的拒绝（例如 LDO）
+            driver.xcheck(_request(args), result, parts, workdir)
         if getattr(args, "from_canvas", False):
-            if args.topo not in ("rc_lpf", "divider"):
+            if not driver.can_canvas_deck:
                 print(f"✗ --from-canvas 暂不支持 {args.topo}："
                       "画布 deck 只映射 rc_lpf/divider", file=sys.stderr)
                 return 2
@@ -1117,26 +587,11 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
                 tol_pct=tol, workdir=workdir)
             _strip_deck_texts(canvas_info)
             payload["canvas_deck"] = canvas_info
-        elif args.topo == "rc_lpf":
-            payload = xcheck.run_rc_lpf(
-                result["R"], result["C"], result["rs_ohm"], rl,
-                fmin=parse(args.fmin), fmax=parse(args.fmax), ppd=args.ppd,
-                esl=parse(args.esl), do_tran=not args.no_tran,
-                workdir=workdir, tol_pct=tol)
-        elif args.topo == "sallen_key":
-            if parse(args.esl) > 0:
-                print("✗ sallen_key 的解析模型没有 ESL 附加项："
-                      "振铃来自二阶极点本身（Q>1/√2）", file=sys.stderr)
-                return 2
-            payload = xcheck.run_sallen_key(
-                result["R1"], result["R2"], result["C1"], result["C2"],
-                result["rs_ohm"], rl,
-                fmin=parse(args.fmin), fmax=parse(args.fmax), ppd=args.ppd,
-                do_tran=not args.no_tran, workdir=workdir, tol_pct=tol)
         else:
-            payload = xcheck.run_divider(
-                result["vin"], result["R1"], result["R2"], rl,
-                result["vout_actual"], workdir=workdir, tol_pct=tol)
+            payload = driver.xcheck(_request(args), result, parts, workdir)
+    except kernel.UnsupportedFeature as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 2
     except spice.SpiceMissing as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 3
@@ -1150,15 +605,10 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     art = _xcheck_csv(payload, workdir)
     if payload.get("ac") and not args.no_png:
         ac = payload["ac"]
-        if args.topo == "sallen_key":
-            label = (f"R1=R2={result.get('R1_human', '')}  C1={result.get('C1_human', '')}"
-                     f"  C2={result.get('C2_human', '')}  Q={result.get('q_actual', 0):.3g}")
-        else:
-            label = (f"R={result.get('R_human', '')}  C={result.get('C_human', '')}")
         art["png"] = simulate.plot_compare_png(
             ac["f_hz"], ac["analytic_db"], ac["spice_db"],
             str(workdir / "compare.png"),
-            title=f"{args.topo}  analytic vs ngspice   {label}",
+            title=driver.xcheck_plot_title(result),
             fc_a=ac["fc_analytic_hz"], fc_s=ac["fc_spice_hz"])
     payload["artifacts"] = art
     if args.report:
@@ -1182,130 +632,18 @@ def cmd_xcheck(args: argparse.Namespace) -> int:
     return 0 if payload["verdict"] == "match" else 2
 
 
-
 # ---------------------------------------------------------------------------
 # 阶段 3：落图与对账
 # ---------------------------------------------------------------------------
 
-_REF_PREFIX = {"R": "R", "C": "C", "R1": "R", "R2": "R", "C1": "C", "C2": "C",
-               "CIN": "C", "COUT": "C", "CBYP": "C", "U": "U"}
-
-
-def _alloc_refs(roles: list[str], used: set[str]) -> tuple[dict[str, str], list[str]]:
-    """按项目内已用位号分配新位号（避免平台自动改名，保证设计=画布）。
-
-    同一个前缀（如分压的 R1/R2）连续找空位；不跨前缀抢号。
-    """
-    refs: dict[str, str] = {}
-    notes: list[str] = []
-    next_i: dict[str, int] = {}
-    for role in roles:
-        prefix = _REF_PREFIX.get(role, role[:1])
-        i = next_i.get(prefix, 1)
-        start = i
-        while f"{prefix}{i}" in used:
-            i += 1
-        ref = f"{prefix}{i}"
-        used.add(ref)
-        next_i[prefix] = i + 1
-        refs[role] = ref
-        if i != start:
-            notes.append(f"位号避让：{role} 用 {ref}（{prefix}{start} 起的前 {i-start} 个位号已被占用）")
-    return refs, notes
-
-
-def _part_meta(parts: list[dict]) -> dict[str, dict]:
-    """参数表记录 + 器件库身份（sch place 需要 libraryUuid + uuid）。"""
-    lcscs = [p["lcsc"] for p in parts if p.get("lcsc")]
-    devices = canvas.resolve_devices(lcscs)
-    out: dict[str, dict] = {}
-    for p in parts:
-        dev = devices[p["lcsc"]]
-        out[p["role"]] = {
-            "lcsc": p["lcsc"],
-            "mpn": p["mpn"],
-            # 用参数表里的写法（手册/库记录同源）：画布若与它不一致，是**发现**，
-            # 不是自动对齐——落图对账不能自我实现。
-            "value": p["value"],
-            "libraryUuid": dev["libraryUuid"],
-            "uuid": dev["uuid"],
-        }
-    return out
+_REF_PREFIX = binding.REF_PREFIX
+_alloc_refs = binding.alloc_refs
+_part_meta = binding.part_meta
 
 
 def _build_design(topo: str, result: dict, parts: list[dict]) -> design.Design:
-    bound = {p["role"] for p in parts}
-    used = canvas.used_designators()
-    if topo == "rc_lpf":
-        if not {"R", "C"} <= bound:
-            raise design.DesignError(
-                "落图要求同时绑定 R 与 C：--r-part <LCSC> --c-part <LCSC>。"
-                "没有料号 = 画布上没有可放置的符号，不能用相似器件顶替")
-        refs, notes = _alloc_refs(["R", "C"], used)
-        return design.rc_lpf_design(result, refs=refs, part_meta=_part_meta(parts),
-                                    notes=notes)
-    if topo == "divider":
-        if not {"R1", "R2"} <= bound:
-            raise design.DesignError(
-                "分压落图要求同时绑定 R1 与 R2：--r1-part <LCSC> --r2-part <LCSC>。"
-                "只绑一颗时另一颗是反解出来的，画布上仍然缺一个真实料号")
-        refs, notes = _alloc_refs(["R1", "R2"], used)
-        return design.divider_design(result, refs=refs, part_meta=_part_meta(parts),
-                                     notes=notes)
-    if topo == "sallen_key":
-        need = {"R1", "R2", "C1", "C2"}
-        if not need <= bound:
-            raise design.DesignError(
-                "Sallen-Key 落图要求四颗无源件 + 运放都绑定："
-                "--r1-part/--r2-part/--c1-part/--c2-part/--opamp-part。"
-                "缺任何一颗都意味着画布上有一个反解出来的值，那不是可采购的设计")
-        opamp = result.get("opamp_part")
-        if not opamp:
-            raise design.DesignError(
-                "Sallen-Key 落图需要 --opamp-part <LCSC>："
-                "运放没有料号就没有符号与引脚映射，不能拿通用符号顶替")
-        # 库身份是引脚映射的前提：器件库换了版本，symbol 可能换脚，
-        # 而芯片库里的映射是"当时回读过的"。不一致就停，不按旧映射硬接。
-        dev = canvas.resolve_devices([opamp["lcsc"]])[opamp["lcsc"]]
-        if (dev.get("uuid") != opamp.get("uuid")
-                or dev.get("libraryUuid") != opamp.get("libraryUuid")):
-            raise design.DesignError(
-                f"芯片库 {opamp['lcsc']} 的库身份与当前器件库不一致"
-                f"（库 {opamp.get('libraryUuid')}/{opamp.get('uuid')} vs "
-                f"当前 {dev.get('libraryUuid')}/{dev.get('uuid')}）："
-                "symbol 可能已换脚，先重新核对引脚映射再落图")
-        refs, notes = _alloc_refs(["R1", "R2", "C1", "C2", "U"], used)
-        return design.sallen_key_design(
-            result, refs=refs, part_meta=_part_meta(parts),
-            opamp=opamp, notes=notes)
-    if topo == "ldo_stability":
-        if not result.get("cin_part"):
-            raise design.DesignError(
-                "LDO 落图要求输入电容 --cin-part <LCSC>：稳定性判据只看输出端，"
-                "但一张没有输入滤波的 LDO 图就是 10 §4 记的失败模式——"
-                "判据的输入 ≠ 设计的输入（v0.15 §10 拍板 1）")
-        if result.get("cout_uf") is None:
-            raise design.DesignError(
-                "LDO 落图要求输出电容 --cout-part <LCSC>：没有它就没有稳定性判定的对象")
-        chip = result.get("part") or {}
-        # 库身份是引脚归属的前提：器件库换了版本，symbol 可能换脚，
-        # 而芯片库里的映射是"当时导出过的"。不一致就停（与 SK 同一条，ADR-026）。
-        dev = canvas.resolve_devices([chip["lcsc"]])[chip["lcsc"]]
-        if (dev.get("uuid") != chip.get("uuid")
-                or dev.get("libraryUuid") != chip.get("libraryUuid")):
-            raise design.DesignError(
-                f"芯片库 {chip['lcsc']} 的库身份与当前器件库不一致"
-                f"（库 {chip.get('libraryUuid')}/{chip.get('uuid')} vs "
-                f"当前 {dev.get('libraryUuid')}/{dev.get('uuid')}）："
-                "symbol 可能已换脚，先重跑 tools/symbol_pins.py 核对再落图")
-        roles = ["U", "CIN", "COUT"]
-        if result.get("cbyp_part"):
-            roles.append("CBYP")
-        refs, notes = _alloc_refs(roles, used)
-        meta = _part_meta([p for p in parts if p.get("role") != "U"])
-        return design.ldo_design(result, refs=refs, part_meta=meta, notes=notes)
-    raise design.DesignError(
-        f"落图还不支持拓扑 {topo}（当前：rc_lpf / divider / sallen_key / ldo_stability）")
+    """落图的设计网表由类的适配器生成（绑定检查/库身份/位号分配都在类里）。"""
+    return _driver(topo).design(result, parts)
 
 
 def _assert_page_empty(page_uuid: str, label: str) -> None:
@@ -1325,30 +663,10 @@ def _assert_page_empty(page_uuid: str, label: str) -> None:
 
 def _deck_cross_check(topo: str, result: dict) -> tuple[netlist.Deck, list[str]]:
     """同一组数值生成 deck，并核对「要落的」与「仿的」逐项同源。"""
-    rl = math.inf if result.get("rl_ohm") is None else result["rl_ohm"]
-    if topo == "rc_lpf":
-        deck = netlist.rc_lpf_deck(result["R"], result["C"], result["rs_ohm"], rl,
-                                   fmin=10, fmax=1e6)
-    elif topo == "divider":
-        deck = netlist.divider_deck(result["vin"], result["R1"], result["R2"], rl)
-    elif topo == "sallen_key":
-        deck = netlist.sallen_key_deck(
-            result["R1"], result["R2"], result["C1"], result["C2"],
-            result["rs_ohm"], rl, fmin=10, fmax=1e6)
-    else:
+    deck = _driver(topo).deck(result)
+    if deck is None:
         raise design.DesignError(f"没有 {topo} 的 deck 生成器")
     return deck, deck.check()
-
-
-def _design_part_values(topo: str, result: dict) -> list[tuple[str, str, float]]:
-    """模型侧的 (role, kind, value)：用于和画布上的器件按类型+数值配对。"""
-    if topo == "rc_lpf":
-        return [("R", "resistor", float(result["R"])),
-                ("C", "capacitor", float(result["C"]))]
-    if topo == "divider":
-        return [("R1", "resistor", float(result["R1"])),
-                ("R2", "resistor", float(result["R2"]))]
-    raise design.DesignError(f"没有 {topo} 的画布配对规则")
 
 
 def _match_refs(wanted: list[tuple[str, str, float]],
@@ -1399,22 +717,16 @@ def _build_canvas_deck(args: argparse.Namespace, result: dict,
         rec = table.get(meta.get("lcsc") or "")
         if rec:
             meta["kind"] = rec.kind
-    wanted = _design_part_values(args.topo, result)
+    driver = _driver(result["topology"])
+    wanted = driver.part_values(result)
     mapping, ref_problems = _match_refs(wanted, values)
     boundary, boundary_notes = netlist.boundary_elements(args.topo, result)
 
-    if args.topo == "rc_lpf":
-        analyses = ("ac", "op", "tran")
-        rl = math.inf if result["rl_ohm"] is None else float(result["rl_ohm"])
-        tstop, tstep = xcheck._timing(float(result["R"]), float(result["C"]),
-                                      float(result["rs_ohm"]), rl, 0.0,
-                                      float(result["fc_actual_hz"]))
-    else:
-        analyses = ("op",)
-        tstop = tstep = None
+    canvas_plan = driver.canvas_analyses(result)
     cdeck = netlist.from_connectivity(
         conn, values, topology=args.topo, boundary=boundary,
-        analyses=analyses, tstop=tstop, tstep=tstep)
+        analyses=canvas_plan["analyses"], tstop=canvas_plan["tstop"],
+        tstep=canvas_plan["tstep"])
     mdeck, mproblems = _deck_cross_check(args.topo, result)
     structure = (netlist.isomorphic(mdeck.text, cdeck.text, name_map=mapping)
                  if not ref_problems else list(ref_problems))
@@ -1495,7 +807,7 @@ def cmd_deck(args: argparse.Namespace) -> int:
         for e in result.get("errors", []):
             print("  " + e)
         return 2
-    if args.topo in ("sallen_key", "ldo_stability"):
+    if not _driver(result["topology"]).can_canvas_deck:
         print(f"✗ deck 暂不支持 {args.topo}：画布 deck 只映射 rc_lpf/divider；"
               "模型 deck 请用 xcheck", file=sys.stderr)
         return 2
@@ -1658,25 +970,9 @@ def cmd_layout(args: argparse.Namespace) -> int:
         for e in result.get("errors", []):
             print("  " + e)
         return 2
-    if args.topo == "ldo_stability":
-        # LDO 落图的两个前提：CIN 必填（判据的输入 ≠ 设计的输入），COUT 是判定对象。
-        if not result.get("cin_part"):
-            raise design.DesignError(
-                "LDO 落图要求输入电容 --cin-part <LCSC>（只落图 + 耐压降额，"
-                "不进稳定性判据）：没有输入滤波的 LDO 图是 10 §4 记的失败模式")
-        if result.get("cout_uf") is None:
-            raise design.DesignError(
-                "LDO 落图要求输出电容 --cout-part <LCSC>：没有它就没有稳定性判定的对象")
-    if args.topo == "sallen_key":
-        bound = {p["role"] for p in parts}
-        missing = [f"--{r.lower()}-part" for r in ("R1", "R2", "C1", "C2")
-                   if r not in bound]
-        if missing or not result.get("opamp_part"):
-            need = missing + ([] if result.get("opamp_part") else ["--opamp-part"])
-            raise design.DesignError(
-                "Sallen-Key 落图要求四颗无源件 + 运放都绑定（缺 "
-                + "、".join(need)
-                + "）：反解出来的值在画布上没有可采购的符号，不能落图")
+    driver = _driver(result["topology"])
+    # 落图门禁先做（不碰画布）：缺料号/缺角色时应在读页之前失败。
+    driver.design_roles(result, parts)
     page_uuid = canvas.resolve_page(args.page)
     _assert_page_empty(page_uuid, args.page)
     d = _build_design(args.topo, result, parts)
@@ -1687,16 +983,16 @@ def cmd_layout(args: argparse.Namespace) -> int:
              for p in parts]
     if result.get("opamp_part"):
         parts.append({**result["opamp_part"], "ref": ref_by_role.get("U")})
-    if args.topo == "ldo_stability":
+    deck = driver.deck(result)
+    if deck is None:
         # 无 deck：LDO 的判定是直流工作点 + 手册窗口，没有可扫的传递函数。
         # 同源核对换成「值 + 引脚映射」，证明不了的部分（没有 AC 网表）写进报告，
         # 而不是把这一节删掉让它看起来都过了（ADR-031）。
-        deck = None
         deck_problems = []
         deck_note = "同源核对（值 + 引脚映射；本拓扑无 deck）"
         design_problems = d.assert_values_match(result, chip=result.get("part"))
     else:
-        deck, deck_problems = _deck_cross_check(args.topo, result)
+        deck_problems = deck.check()
         deck_note = None
         design_problems = d.assert_deck_matches(deck.values, deck.meta)
 

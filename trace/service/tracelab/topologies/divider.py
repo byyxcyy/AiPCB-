@@ -10,8 +10,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .. import series as es
-from ..units import fmt
+from .. import binding, series as es
+from ..kernel import Outcome
+from ..params import ParamError, ParamTable
+from ..units import fmt, parse
+from .base import TopologyBase, reject_foreign
 
 
 @dataclass
@@ -140,3 +143,97 @@ def solve(vin: float, vout: float, r_total: float | None = None,
                          vout_actual=v_act, rl=rl, i_divider_a=i_div,
                          p_divider_w=p, warnings=warnings, errors=errors,
                          feasibility="warn" if warnings else "ok")
+
+
+# --------------------------------------------------------------------------
+# 统一适配器（v0.17 批 A 第 2 步）
+# --------------------------------------------------------------------------
+
+class Topology(TopologyBase):
+    """电阻分压：DC 工作点，没有 AC 仿真；有画布 deck 与落图。"""
+
+    key = "divider"
+    can_xcheck = True
+    roles = ("R1", "R2")
+    can_deck = True
+    can_canvas_deck = True
+
+    def solve(self, req):
+        reject_foreign(req)
+        if req.get("r_part") or req.get("c_part"):
+            raise ParamError("分压请用 --r1-part/--r2-part；"
+                             "--r-part/--c-part 属于 rc_lpf")
+        r1_part = req.get("r1_part")
+        r2_part = req.get("r2_part")
+        table = ParamTable() if (r1_part or r2_part) else None
+        parts: list[dict] = []
+        r1_fixed = r2_fixed = None
+        if r1_part:
+            r1_fixed, prov = binding.bind_part(table, r1_part, "resistor", "R1")
+            parts.append(prov)
+        if r2_part:
+            r2_fixed, prov = binding.bind_part(table, r2_part, "resistor", "R2")
+            parts.append(prov)
+        bias = binding.resolve_bias(req, parts)
+        res = solve(
+            vin=parse(req.get("vin")), vout=parse(req.get("vout")),
+            r_total=parse(req.r_total) if req.get("r_total") else None,
+            i_ma=parse(req.i_ma) if req.get("i_ma") else None,
+            rl=binding.rl(req.get("rl", "inf")),
+            r_series=req.get("r_series", "E96"),
+            r1_fixed=r1_fixed, r2_fixed=r2_fixed,
+        )
+        result = res.to_dict()
+        return Outcome(
+            binding.apply_operating_point(
+                req, result, parts, bias,
+                temp_note="分压比由电阻比值决定；同种电阻同向漂移，"
+                          "一阶上温度不进结果"), parts)
+
+    def render_solve(self, result, parts):
+        print(f"  R1 = {result['R1_human']}   R2 = {result['R2_human']}")
+        print(f"  Vout: 目标 {result['vout_target']:.4g} V → 实际 "
+              f"{result['vout_actual']:.4f} V ({result['vout_error_pct']:+.2f}%)")
+        print(f"  分压电流 {result['i_divider_ma']:.4g} mA，"
+              f"功耗 {result['p_divider_mw']:.4g} mW")
+
+    def xcheck(self, req, result, parts, workdir):
+        from .. import xcheck
+        rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        return xcheck.run_divider(
+            result["vin"], result["R1"], result["R2"], rl,
+            result["vout_actual"], workdir=workdir,
+            tol_pct=req.get("tol_pct"))
+
+    def margins(self, result, mc, parts, bias, topo_meta):
+        from .. import margins
+        return margins.for_divider(result, None, parts, None, topo_meta)
+
+    def design_roles(self, result, parts):
+        from ..design import DesignError
+        bound = {p["role"] for p in parts}
+        if not {"R1", "R2"} <= bound:
+            raise DesignError(
+                "分压落图要求同时绑定 R1 与 R2：--r1-part <LCSC> --r2-part <LCSC>。"
+                "只绑一颗时另一颗是反解出来的，画布上仍然缺一个真实料号")
+        return ["R1", "R2"]
+
+    def design(self, result, parts):
+        from .. import canvas, design
+        roles = self.design_roles(result, parts)
+        refs, notes = binding.alloc_refs(roles, canvas.used_designators())
+        return design.divider_design(result, refs=refs,
+                                     part_meta=binding.part_meta(parts),
+                                     notes=notes)
+
+    def deck(self, result):
+        from .. import netlist
+        rl = math.inf if result.get("rl_ohm") is None else float(result["rl_ohm"])
+        return netlist.divider_deck(result["vin"], result["R1"], result["R2"], rl)
+
+    def part_values(self, result):
+        return [("R1", "resistor", float(result["R1"])),
+                ("R2", "resistor", float(result["R2"]))]
+
+
+TOPOLOGY = Topology()
