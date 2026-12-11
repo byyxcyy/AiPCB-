@@ -42,6 +42,8 @@ license: MIT
 ```
 
 在 Trace 仓库根目录执行；若 `trace` 已在 PATH，可把 `./bin/trace` 换成 `trace`。
+**Windows** 用 `bin\trace.cmd`（等价于 `PYTHONPATH=service` 下的 `python -m tracelab.cli`，
+参数与退出码完全一样）；Windows 入口**未在 Windows 实测**，只做过审阅级验收。
 入口都找不到时先问用户仓库位置，不要猜路径。
 
 只读这些字段：
@@ -210,7 +212,7 @@ license: MIT
 
 | # | 装什么 | 缺了会怎样 | 怎么确认 | 去哪补 |
 |---|---|---|---|---|
-| 1 | Trace 仓库 + Python 3 | 所有命令不可用 | `./bin/trace --version` | 本仓库 README |
+| 1 | Trace 仓库 + Python 3 | 所有命令不可用 | `./bin/trace --version`（Windows：`bin\trace.cmd --version`） | 本仓库 README |
 | 2 | skill（本文件） | AI 不知道用哪条命令 | 客户端技能目录里有 `trace` | 仓库根的 `install.sh` / `install.ps1`（幂等；`--dry-run` 先看计划，`--uninstall` 回滚） |
 | 3 | `easyeda` CLI + daemon | 落图/对账不可用（退出码 3） | `doctor` 的 `easyeda.path` / `daemon.ok` | easyeda-agent 安装说明 |
 | 4 | EDA Agent Connector `.eext` | 画布桥不通：`daemon.windows=0`、找不到窗口 | `doctor` 的 `easyeda.daemon` 段 | easyeda-agent 的 `references/environment-setup.md` |

@@ -1,11 +1,11 @@
-<#
+﻿<#
 .SYNOPSIS
-Trace 安装器（Windows）—— v0.16 第 4 步（2026-12-11）。
+Trace 安装器（Windows）—— v0.16 第 4 步（2026-12-11）；入口自检见第 5 步。
 
 .DESCRIPTION
 与 install.sh 同一套语义：预览 / 确认 / 幂等 / 不覆盖 / 可回滚，只写客户端技能目录。
-做四件事：查 python → 校验仓库 → 把 skill 装进探测到的客户端目录（claude / codex / dsh，
-也可 -SkillDir 指定）→ 跑 doctor 并列出剩下的人工步骤。
+做五件事：查 python → 校验仓库 → 把 skill 装进探测到的客户端目录（claude / codex / dsh，
+也可 -SkillDir 指定）→ 自检短入口 `bin\trace.cmd` → 跑 doctor 并列出剩下的人工步骤。
 
 边界（12 §2 第 4 步 + ADR-033）：
   - 只写 skill 目录；不碰仓库、不写 PATH、不改客户端配置；
@@ -108,7 +108,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # ---------------------------------------------------------------- 仓库
-foreach ($rel in @('SKILL.md', 'service/tracelab/cli.py', 'data/params/params.json')) {
+foreach ($rel in @('SKILL.md', 'bin/trace.cmd', 'service/tracelab/cli.py',
+                   'data/params/params.json')) {
     $p = Join-Path $Repo $rel
     if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
         Stop-With 3 "仓库不完整：缺 $p（在 Trace 仓库根目录运行本脚本）"
@@ -121,6 +122,25 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 $Probe = ((& $Python -B -m tracelab.cli --version 2>&1) -join "`n").Trim()
 if ($LASTEXITCODE -ne 0) { Stop-With 3 "Trace 起不来（python -m tracelab.cli --version 失败）：$Probe" }
 $Version = ($Probe -split '\s+')[-1]
+
+# ---------------------------------------------------------------- 入口（第 5 步）
+# 短入口 `bin\trace.cmd` 就是 `python -m tracelab.cli` 的一层包装：能跑通说明
+# PATH/引号/退出码都没问题。失败只警告——skill 已经装好了，但要指出兜底入口。
+$TraceCmd = Join-Path $Repo 'bin\trace.cmd'
+$env:TRACE_PYTHON = $Python       # 自检与安装用同一个解释器，不各猜一个
+$EntryOk = $false
+$EntryProbe = ''
+try {
+    $EntryProbe = ((& $TraceCmd --version 2>&1) -join ' ').Trim()
+    if ($LASTEXITCODE -eq 0 -and $EntryProbe -match '^trace ') { $EntryOk = $true }
+} catch {
+    $EntryProbe = $_.Exception.Message
+}
+$EntryNote = '自检 OK'
+if (-not $EntryOk) {
+    $EntryNote = "自检失败：$EntryProbe"
+    if ($EntryNote.Length -gt 120) { $EntryNote = $EntryNote.Substring(0, 120) + '...' }
+}
 
 # ---------------------------------------------------------------- 目标
 $Targets = New-Object System.Collections.Generic.List[object]
@@ -218,6 +238,7 @@ if ($DryRun) { $Mode = '预览（-DryRun，不写任何文件）' }
 Write-Say "Trace 安装器（开发步 v0.16 第 4 步；产品版本 $Version）"
 Write-Row "仓库    : $Repo"
 Write-Row "Python  : $Python ($PyVersion)"
+Write-Row ("入口    : bin\trace.cmd（{0}）" -f $EntryNote)
 Write-Row "模式    : $Mode"
 if ($Targets.Count -eq 0) {
     Write-Say ""
@@ -233,7 +254,7 @@ function Write-ManualSteps {
     Write-Row '3. EasyEDA 里勾「允许外部交互」，再启动 daemon（easyeda daemon start）'
     Write-Say ""
     Write-Say '两个 .eext 不是一回事：前者是画布桥（easyeda-agent），后者是只读面板（Trace）。'
-    Write-Say '体检：本脚本刚跑过（python -m tracelab.cli doctor）；想重看就再跑一次 -DryRun（不写文件）'
+    Write-Say '体检：bin\trace.cmd doctor（本脚本最后跑的是同一份检查）；想重看就再跑一次 -DryRun（不写文件）'
     Write-Say '回滚：install.ps1 -Uninstall（只删本安装器装的东西）'
     Write-Say '更新：git pull 后重跑本脚本（幂等；-DryRun 先看计划）'
 }
@@ -365,7 +386,7 @@ foreach ($t in $Targets) {
 
 # ---------------------------------------------------------------- 体检
 Write-Say ""
-Write-Say '== 体检（与 .\bin\trace doctor 同一份检查；只读）=='
+Write-Say '== 体检（与 bin\trace.cmd doctor 同一份检查；只读）=='
 $DoctorCode = 0
 & $Python -B -m tracelab.cli doctor
 if ($LASTEXITCODE -ne 0) { $DoctorCode = $LASTEXITCODE }

@@ -16,7 +16,8 @@
 
 ```
 trace/
-├─ bin/trace            启动器（纯 PYTHONPATH，无需安装）
+├─ bin/trace            启动器（POSIX：纯 PYTHONPATH，无需安装）
+├─ bin/trace.cmd        Windows 启动器（v0.16 第 5 步；同契约，未在 Windows 实测）
 ├─ SKILL.md             AI 入口（v0.16 第 3 步）：任务配方 / JSON 契约 / 安装面排障
 ├─ install.sh /         安装器（v0.16 第 4 步）：装 skill → 跑 doctor → 列人工步骤
 │  install.ps1          （Windows 版未实测，只做审阅级验收）
@@ -56,7 +57,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（413 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（444 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -188,7 +189,9 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 - 退出码：`0` 完成（含已是最新）/ `1` 用户取消 / `2` 有目标没装成 /
   `3` 环境或用法不满足（缺 python3、版本 <3.9、仓库不完整、Trace 起不来、未知参数）。
 - Windows：`powershell -ExecutionPolicy Bypass -File install.ps1 -DryRun`
-  （默认复制；`-Link` 用软链接）。**未在 Windows 实测**，只做审阅级验收。
+  （默认复制；`-Link` 用软链接；脚本带 UTF-8 BOM，PowerShell 5.1 才不乱码）。
+  装完它会自检短入口 `bin\trace.cmd`，失败只警告并给 `python -m tracelab.cli` 兜底。
+  **未在 Windows 实测**，只做审阅级验收。
 - 装完仍有三件人工（安装器只打印、不代做）：导入两个 `.eext`（EDA Agent Connector
   画布桥 + `releases/trace-panel-<版本>.eext` 面板）、EasyEDA 里勾「允许外部交互」、
   启动 daemon。
@@ -198,6 +201,30 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 ```bash
 PYTHONPATH=service python3 -m unittest service.tests.test_skill service.tests.test_install -v
 ```
+
+### Windows 入口（v0.16 第 5 步）
+
+```bat
+bin\trace.cmd doctor --json
+bin\trace.cmd solve --topo rc_lpf --fc 1k --rs 100 --rl 1M
+bin\trace.cmd layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M ^
+    --r-part C21190 --c-part C14663 --page <空页> --apply --report s3_rc
+```
+
+- 与 `bin/trace` **同契约**：把 `service\` 放进 `PYTHONPATH` → `python -m tracelab.cli`
+  → 参数原样转发、退出码 0/2/3 原样返回；兜底入口是同一条命令
+  （`set PYTHONPATH=service` 后 `python -m tracelab.cli ...`）。
+- 解释器：`TRACE_PYTHON` → `py -3` → `python` → `python3`，每个候选**真跑**一次
+  3.9 版本门禁；缺解释器/版本太旧/仓库不全都以 **退出码 3** 结束（工具不可用），
+  不会静默返回 0。
+- 批处理是 **CRLF + 纯 ASCII**（cmd.exe 按控制台代码页解码，写中文必乱码）；
+  中文由 Python 打印；`PYTHONUTF8=1` 让重定向输出不因 `✓/✗/Ω` 报
+  `UnicodeEncodeError`。
+- **Windows 专属的坑已收在 `service/tracelab/exe.py`**：`easyeda` 在 Windows 上是
+  `easyeda.cmd`（`Path.is_file()` 不补 PATHEXT 扩展名 → "装了却报未安装"），
+  `.cmd`/`.bat` 不能直接 CreateProcess（→ "找到了却跑不起来"），所以走 `cmd /c`。
+- **未在 Windows 实测**：批处理引号、`cmd /c` 包装、PS 5.1 解码都只有静态契约。
+  真机补验清单在 `aiPcb设计/07-实施记录-v0.1.md` 的 v0.16 第 5 步末尾。
 
 ## 已实现的判据（不是建议，是会报错的）
 
@@ -349,8 +376,9 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
   无 deck 改「值 + 引脚映射」同源、第四栏（ESR(f) + 窗口 + 工作点）、`.eext` 0.15.0；365 个测试通过
 - [x] v0.16 AI 接入（**进行中**）：`doctor --json` + `EASYEDA_BIN` 解析（第 1–2 步）、
   `SKILL.md` + 6 条契约（第 3 步）、`install.sh` / `install.ps1` 安装器（第 4 步，
-  27 条测试：临时 HOME 下预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）；
-  Windows 入口（`bin/trace.cmd`）与 MCP 未做；413 个测试通过
+  27 条测试：临时 HOME 下预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）、
+  Windows 入口（第 5 步：`bin/trace.cmd` + `tracelab/exe.py`，31 条测试；
+  **未在 Windows 实测**，只有审阅级验收）；MCP 未做；444 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）

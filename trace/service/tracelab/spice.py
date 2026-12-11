@@ -23,6 +23,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .exe import argv as _argv, variants as _exe_variants
+
 
 class SpiceError(RuntimeError):
     """ngspice 运行失败（deck 错误、超时、输出不可解析）。"""
@@ -42,26 +44,30 @@ def bundled_binary() -> Path:
 
 
 def find_ngspice() -> tuple[Path, str] | None:
-    """返回 (路径, 来源)；找不到返回 None。来源用于报告与 doctor。"""
+    """返回 (路径, 来源)；找不到返回 None。来源用于报告与 doctor。
+
+    省略扩展名的候选按 ``PATHEXT`` 展开（Windows 上是 ``ngspice.exe``）；
+    POSIX 上原样检查，行为与改造前一致。
+    """
     for env in ("TRACE_NGSPICE", "EDA_DESIGN_NGSPICE", "NGSPICE"):
         raw = os.environ.get(env)
         if raw:
-            p = Path(raw).expanduser()
-            if p.is_file() and os.access(p, os.X_OK):
-                return p, f"环境变量 {env}"
+            for cand in _exe_variants(Path(raw).expanduser()):
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    return cand, f"环境变量 {env}"
     found = shutil.which("ngspice")
     if found:
         return Path(found), "PATH"
-    b = bundled_binary()
-    if b.is_file() and os.access(b, os.X_OK):
-        return b, "仓库自带 .tools（tools/fetch_ngspice.sh 解包）"
+    for cand in _exe_variants(bundled_binary()):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand, "仓库自带 .tools（tools/fetch_ngspice.sh 解包）"
     return None
 
 
 def version_of(binary: Path) -> str:
     """解析 ``ngspice-47`` 这类版本串；失败返回 'unknown'。"""
     try:
-        proc = subprocess.run([str(binary), "--version"], capture_output=True,
+        proc = subprocess.run(_argv(binary, ["--version"]), capture_output=True,
                               text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return "unknown"
@@ -108,7 +114,7 @@ def run_deck(deck: str, workdir: Path, name: str = "deck.cir",
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
-            [str(binary), "-b", str(deck_path.name)],
+            _argv(binary, ["-b", deck_path.name]),
             cwd=str(workdir), capture_output=True, text=True,
             timeout=timeout, env=env,
         )

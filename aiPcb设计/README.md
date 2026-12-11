@@ -47,9 +47,10 @@
 | LDO 面板第四栏（ESR(f) + 窗口 + 工作点刻度） | ✅ 6 条余量、COUT 候选、`sweep/mc=null`、SPICE 按钮禁用；analyze p50 14.8ms | 同上 |
 | 拓扑扩充（LED/ADC 分压） | ⬜ | [模块与拓扑库](03-模块与拓扑库.md) |
 | `doctor --json` + `EASYEDA_BIN`（v0.16 第 1–2 步） | ✅ `trace.doctor/1` 结构化体检；人类输出逐字不变（测试钉住）；路径解析 5 级、来源进 JSON | [实施记录 v0.16](07-实施记录-v0.1.md) |
-| AI 侧 skill | ✅ `trace/SKILL.md`（v0.16 第 3 步：249 行，无绝对路径，6 条契约测试） | [12-AI接入与分发方案](12-AI接入与分发方案.md) |
-| AI 侧安装器（v0.16 第 4 步） | ✅ `install.sh` / `install.ps1`：探测 claude/codex/dsh → 链接 skill → 跑 doctor → 列人工步骤；27 条测试（预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）；**ps1 未在 Windows 实测** | 同上 |
-| Windows 入口 / MCP | ⬜ v0.16 第 5–6 步：`bin/trace.cmd` 未做；没有 MCP 注册 | 同上 |
+| AI 侧 skill | ✅ `trace/SKILL.md`（v0.16 第 3 步：251 行，无绝对路径，6 条契约测试；Windows 入口写 `bin\trace.cmd`） | [12-AI接入与分发方案](12-AI接入与分发方案.md) |
+| AI 侧安装器（v0.16 第 4 步） | ✅ `install.sh` / `install.ps1`：探测 claude/codex/dsh → 链接 skill → 自检 `bin\trace.cmd` → 跑 doctor → 列人工步骤；27 条测试（预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）；**ps1 未在 Windows 实测** | 同上 |
+| Windows 入口（v0.16 第 5 步） | ✅ `bin/trace.cmd`（100 行，CRLF+纯 ASCII）+ `service/tracelab/exe.py`：PATHEXT 展开、`.cmd`/`.bat` 走 `cmd /c`、退出码 0/2/3 透传；31 条测试。**未在 Windows 实测**（审阅级） | [实施记录 v0.16](07-实施记录-v0.1.md) |
+| MCP / DSH 工具 | ⬜ v0.16 第 6 步（可延后）：schema 由 `--json` 生成，不手写 | [12-AI接入与分发方案](12-AI接入与分发方案.md) |
 
 ## 从哪开始（v0.16 先做 AI 接入；拓扑扩充并行）
 
@@ -67,15 +68,17 @@
    `sweep`/`mc` 显式 `null`，SPICE 按钮**禁用**（LDO 没有网表，按钮存在即误导）。
 
 **另一条线（v0.16）**：AI 接入与开源分发。执行面已闭环；AI 面已有 skill
-（`trace/SKILL.md`，第 3 步完成；249 行 + 6 条契约测试）与安装器
-（`install.sh` / `install.ps1`，第 4 步完成；27 条测试，`--dry-run` 零写入），
-但 Windows 入口与 MCP 未做，`bin/trace` 仍是 POSIX 入口。
-"装 skill + 装扩展就能用"这句话现在**成立到第三层**：是四个安装面、六件事，
-两个 `.eext` 不是一回事，且首次导入 `.eext`、勾「允许外部交互」、起 daemon
-仍是人工步骤（安装器只打印）。
+（`trace/SKILL.md`，第 3 步完成；251 行 + 6 条契约测试）、安装器
+（`install.sh` / `install.ps1`，第 4 步完成；27 条测试，`--dry-run` 零写入）与
+Windows 入口（`bin/trace.cmd`，第 5 步完成；31 条测试，**未在 Windows 实测**）。
+"装 skill + 装扩展就能用"这句话现在**四个安装面都有入口**：POSIX 用 `./bin/trace`，
+Windows 用 `bin\trace.cmd`，两边同契约（参数原样转发、退出码 0/2/3 透传）。
+两个 `.eext` 仍不是一回事，首次导入 `.eext`、勾「允许外部交互」、起 daemon 仍是人工步骤
+（安装器只打印）。
 按 [12-AI接入与分发方案](12-AI接入与分发方案.md) 排：~~`doctor --json` → `EASYEDA_BIN`~~（第 1–2 步，
-2026-12-11）→ ~~skill（不写路径）~~（第 3 步，2026-12-11）→ ~~安装器~~（第 4 步，2026-12-11）→
-Windows 入口（第 5 步）→ 文档收口（第 7 步）→ MCP（第 6 步，可延后）。
+2026-12-11）→ ~~skill（不写路径）~~（第 3 步）→ ~~安装器~~（第 4 步）→
+~~Windows 入口（`bin/trace.cmd`）~~（第 5 步，2026-12-11）→ 文档收口（第 7 步）→
+MCP（第 6 步，可延后）。Windows 真机补验清单在 [07 第 5 步](07-实施记录-v0.1.md) 末尾。
 
 **下一步**：拓扑按覆盖矩阵扩——LED 限流 → ADC 分压。LDO 这边还欠三件小事：
 版式标记重叠 5 处、CIN 容值不判（手册推荐值未进芯片库）、EN 固定常开。
@@ -95,7 +98,7 @@ Windows 入口（第 5 步）→ 文档收口（第 7 步）→ MCP（第 6 步�
 ```bash
 cd ~/PCB/test/trace
 ./install.sh --dry-run                   # 安装器预览：将写哪些 skill 目录 + 还剩哪些人工步骤
-./bin/trace doctor                       # 人类可读体检
+./bin/trace doctor                       # 人类可读体检（Windows：bin\trace.cmd doctor）
 ./bin/trace doctor --json | python3 -m json.tool   # 机读版（skill/安装器用它定位）
 ./bin/trace solve   --topo rc_lpf --fc 1k --rs 1k --rl 10k
 ./bin/trace solve   --topo divider --vin 5 --vout 3.3 --i-ma 1 --rl 1M
@@ -162,7 +165,7 @@ python3 tools/fetch_dc_bias.py --refresh             # 重取偏压曲线（dry-
 | [04-参数表与数据](04-参数表与数据.md) | 参数 schema、unknown 策略、曲线存法、维护流水线 | 接手册/嘉立创数据 |
 | [05-工具链与EDA协同](05-工具链与EDA协同.md) | easyeda CLI/连接器/事件 API、读写契约、面板通道 | 接 EDA、写落图 |
 | [06-仿真与浮窗](06-仿真与浮窗.md) | 三条仿真路径、面板信息设计、性能与降级 | 做面板与仿真 |
-| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext、v0.10 Sallen-Key + requirements、v0.11 SK 落图与对账、v0.12 SK 面板、v0.13 更名与发布物、v0.14 LDO 稳定性 + ESR 曲线、v0.15 LDO 探针 + 引脚表 + 设计网表 + 真实画布 + 第四栏、v0.16 doctor --json + EASYEDA_BIN；真实输出、判据、已知限制 | 交接/复现 |
+| [07-实施记录-v0.1](07-实施记录-v0.1.md) | v0.2 参数表、v0.3 ngspice 对拍、v0.4 落图对账、v0.5 偏压曲线、v0.6 补缺口、v0.7 面板、v0.8/v0.9 .eext、v0.10 Sallen-Key + requirements、v0.11 SK 落图与对账、v0.12 SK 面板、v0.13 更名与发布物、v0.14 LDO 稳定性 + ESR 曲线、v0.15 LDO 探针 + 引脚表 + 设计网表 + 真实画布 + 第四栏、v0.16 doctor --json + EASYEDA_BIN + skill + 安装器 + Windows 入口；真实输出、判据、已知限制 | 交接/复现 |
 | [08-路线图](08-路线图.md) | 阶段划分、验收标准、优先级与风险 | 排期 |
 | [09-决策记录](09-决策记录.md) | 34 条关键决策的背景/决定/后果 | 想改方向时 |
 | [10-背景与经验](10-背景与经验.md) | 技能/工具/数据的区别、踩过的坑、与 easyeda-agent 的分工 | 新人接手时 |

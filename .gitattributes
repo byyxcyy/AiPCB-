@@ -1,0 +1,13 @@
+# 行尾只有一处要强制：Windows 批处理必须 CRLF，POSIX 脚本必须 LF。
+# 不写 `* text=auto`：那会把全仓库重新规范化，历史 diff 全是行尾噪声。
+
+# cmd.exe 的 goto 标签在 LF 下行为不稳；bin/trace.cmd 的字节契约由此保证
+*.cmd text eol=crlf
+
+# 同类批处理（.bat 在 cmd.exe 下与 .cmd 同待遇）
+*.bat text eol=crlf
+
+# POSIX 入口/安装器带 CRLF 会让 bash 报 $'\r': command not found
+*.sh  text eol=lf
+bin/trace text eol=lf
+bin/eda-design text eol=lf

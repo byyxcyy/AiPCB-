@@ -13,6 +13,10 @@
 3. **路径解析只有一处**（:func:`resolve_easyeda`）：``EASYEDA_BIN`` → ``PATH`` →
    ``~/.local/bin`` → ``/usr/local/bin`` → ``~/bin``。``doctor`` 复用它，
    不再自己写一份；显式配置错了就报错，不静默回退到另一个二进制。
+
+平台差异（v0.16 第 5 步：Windows 入口）交给 :mod:`tracelab.exe`：省略扩展名的
+候选按 ``PATHEXT`` 展开（``easyeda`` → ``easyeda.cmd``），``.cmd`` / ``.bat``
+经 ``cmd /c`` 调用——这两件在 POSIX 上是空操作，在 Windows 上不做就是"装了跑不起来"。
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+
+from .exe import argv as _argv, variants as _exe_variants
 
 # 单条命令的上限；放置/连线是交互式操作，比纯读慢
 DEFAULT_TIMEOUT = 120.0
@@ -63,12 +69,15 @@ def resolve_easyeda() -> tuple[str, str]:
 
     ``EASYEDA_BIN`` 显式给了却不可执行时**报错而不回退**：它是写入口，
     "跑了但用了另一个二进制"比"找不到"更难发现（与静默 1.0 同一类问题）。
+    只补扩展名（``.../easyeda`` → ``.../easyeda.cmd``）不算"回退"：那是同一个
+    程序名在 Windows 上的实际文件名，不换程序。
     """
     raw = os.environ.get("EASYEDA_BIN")
     if raw:
         p = Path(raw).expanduser()
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p), "环境变量 EASYEDA_BIN"
+        for cand in _exe_variants(p):
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand), "环境变量 EASYEDA_BIN"
         raise CanvasMissing(
             f"EASYEDA_BIN={raw} 不是可执行文件：显式配置错了不会静默回退"
             "（修正它，或 unset 让 PATH 决定）", configured=True)
@@ -76,8 +85,9 @@ def resolve_easyeda() -> tuple[str, str]:
     if hit:
         return hit, "PATH"
     for cand, source in _candidates():
-        if cand.is_file() and os.access(cand, os.X_OK):
-            return str(cand), source
+        for variant in _exe_variants(cand):
+            if variant.is_file() and os.access(variant, os.X_OK):
+                return str(variant), source
     raise CanvasMissing(
         "未找到 easyeda CLI（画布读写需要）。安装 easyeda-agent 后重试；"
         "本命令不会在缺失时假装对账通过")
@@ -91,7 +101,7 @@ def binary() -> str:
 def cli_version(exe: str, *, timeout: float = 10.0) -> str | None:
     """``easyeda --version`` 的首行（如 ``easyeda-agent v1.25.2``）；失败返回 None。"""
     try:
-        proc = subprocess.run([exe, "--version"], capture_output=True, text=True,
+        proc = subprocess.run(_argv(exe, ["--version"]), capture_output=True, text=True,
                               timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -100,10 +110,14 @@ def cli_version(exe: str, *, timeout: float = 10.0) -> str | None:
 
 
 def run_easyeda(args: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> tuple[int, str, str]:
-    """执行一条 easyeda 命令。单独抽出，便于测试注入假输出。"""
+    """执行一条 easyeda 命令。单独抽出，便于测试注入假输出。
+
+    命令行由 :func:`tracelab.exe.argv` 构造：Windows 上的 ``easyeda.cmd``
+    必须经 ``cmd /c``（直接 CreateProcess 会 ``WinError 193``）。
+    """
     exe = binary()
     try:
-        proc = subprocess.run([exe, *args], capture_output=True, text=True,
+        proc = subprocess.run(_argv(exe, args), capture_output=True, text=True,
                               timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise CanvasUnavailable(f"easyeda {' '.join(args)} 超时（{timeout:g}s）") from exc
