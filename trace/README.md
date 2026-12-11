@@ -275,7 +275,8 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 - Windows：`powershell -ExecutionPolicy Bypass -File install.ps1 -DryRun`
   （默认复制；`-Link` 用软链接；脚本带 UTF-8 BOM，PowerShell 5.1 才不乱码）。
   装完它会自检短入口 `bin\trace.cmd`，失败只警告并给 `python -m tracelab.cli` 兜底。
-  **未在 Windows 实测**，只做审阅级验收。
+  **未在 Windows 实测**，只做审阅级验收；真机补验**按下不表**（框架目前只在开发环境
+  跑通，等主流程跑通后再验）。
 - 装完仍有三件人工（安装器只打印、不代做）：导入两个 `.eext`（EDA Agent Connector
   画布桥 + `releases/trace-panel-<版本>.eext` 面板）、EasyEDA 里勾「允许外部交互」、
   启动 daemon。
@@ -308,7 +309,9 @@ bin\trace.cmd layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M ^
   `easyeda.cmd`（`Path.is_file()` 不补 PATHEXT 扩展名 → "装了却报未安装"），
   `.cmd`/`.bat` 不能直接 CreateProcess（→ "找到了却跑不起来"），所以走 `cmd /c`。
 - **未在 Windows 实测**：批处理引号、`cmd /c` 包装、PS 5.1 解码都只有静态契约。
-  真机补验清单在 `aiPcb设计/07-实施记录-v0.1.md` 的 v0.16 第 5 步末尾。
+  真机补验清单在 `aiPcb设计/07-实施记录-v0.1.md` 的 v0.16 第 5 步末尾；
+  **按下不表**（2026-12-11）：框架目前只在开发环境跑通，等主流程跑通后再验，
+  验过才改"已验证"。
 
 ## 已实现的判据（不是建议，是会报错的）
 
