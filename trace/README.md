@@ -18,6 +18,8 @@
 trace/
 ├─ bin/trace            启动器（纯 PYTHONPATH，无需安装）
 ├─ SKILL.md             AI 入口（v0.16 第 3 步）：任务配方 / JSON 契约 / 安装面排障
+├─ install.sh /         安装器（v0.16 第 4 步）：装 skill → 跑 doctor → 列人工步骤
+│  install.ps1          （Windows 版未实测，只做审阅级验收）
 ├─ eext/                     EasyEDA Pro 扩展源码：清单模板 + 入口脚本（面板由构建期内联）
 ├─ dist/                     构建目录（被忽略）：生成的 trace-panel-<版本>.eext
 ├─ releases/                 随仓库发布的扩展包 + SHA256SUMS（clone 下来就能装）
@@ -54,7 +56,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（365 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（413 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -164,7 +166,7 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 退出码统一为：`0` match / `2` mismatch 或 infeasible / `3` 工具不可用或运行失败。
 **工具不可用不算一致**，报告里不会出现 `match`。
 
-## AI 入口（`SKILL.md`，v0.16 第 3 步）
+## AI 入口与安装（`SKILL.md` + `install.sh`，v0.16 第 3–4 步）
 
 `SKILL.md` 是给 AI 客户端读的入口：何时用/不用、`doctor --json` 前置自检、
 四个拓扑的任务配方、`--json` 与退出码契约、三条禁忌、按安装面排障。
@@ -172,11 +174,30 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 安装步骤只指向 easyeda-agent 的 `references/environment-setup.md`。
 
 ```bash
-PYTHONPATH=service python3 -m unittest service.tests.test_skill -v   # 6 条契约
+./install.sh --dry-run      # 先看计划：将写哪些路径、还剩哪些人工步骤（零写入）
+./install.sh                # 确认后装：探测 claude / codex / dsh → 链接 SKILL.md → 跑 doctor
+./install.sh --uninstall    # 回滚：只删本安装器装的
 ```
 
-安装器还没做：现在要把 skill 给某个客户端用，需手工链接/复制到它的技能目录
-（v0.16 第 4 步）。
+- **只写客户端技能目录**（如 `~/.claude/skills/trace/SKILL.md`）：不碰仓库、不写 PATH、
+  不改客户端配置；`--dry-run` 是纯预览，`--yes` 才免确认（非交互环境必须显式给）。
+- **幂等 + 不覆盖**：重复运行只更新自己装的那份（第二次会说"已是最新"）；
+  同名用户 skill 一律跳过并按失败收尾（退出码 2），不删、不覆盖。
+- 没探测到的客户端用 `--skill-dir <该客户端的 skills 目录>`；软链接不可用时 `--copy`
+  （复制会写 `.trace-origin` 作为归属标记）。
+- 退出码：`0` 完成（含已是最新）/ `1` 用户取消 / `2` 有目标没装成 /
+  `3` 环境或用法不满足（缺 python3、版本 <3.9、仓库不完整、Trace 起不来、未知参数）。
+- Windows：`powershell -ExecutionPolicy Bypass -File install.ps1 -DryRun`
+  （默认复制；`-Link` 用软链接）。**未在 Windows 实测**，只做审阅级验收。
+- 装完仍有三件人工（安装器只打印、不代做）：导入两个 `.eext`（EDA Agent Connector
+  画布桥 + `releases/trace-panel-<版本>.eext` 面板）、EasyEDA 里勾「允许外部交互」、
+  启动 daemon。
+
+机械验收：
+
+```bash
+PYTHONPATH=service python3 -m unittest service.tests.test_skill service.tests.test_install -v
+```
 
 ## 已实现的判据（不是建议，是会报错的）
 
@@ -326,6 +347,10 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 - [x] v0.15 LDO 落图与面板：引脚表全归属（`ldos.json` v2 + 7 条校验 + `symbol_pins.py`）、
   设计网表（4 器件 / 3 网络 / 13 引脚）、真实画布 8 条判据全过（`pin_net 13/13`）、
   无 deck 改「值 + 引脚映射」同源、第四栏（ESR(f) + 窗口 + 工作点）、`.eext` 0.15.0；365 个测试通过
+- [x] v0.16 AI 接入（**进行中**）：`doctor --json` + `EASYEDA_BIN` 解析（第 1–2 步）、
+  `SKILL.md` + 6 条契约（第 3 步）、`install.sh` / `install.ps1` 安装器（第 4 步，
+  27 条测试：临时 HOME 下预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）；
+  Windows 入口（`bin/trace.cmd`）与 MCP 未做；413 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）

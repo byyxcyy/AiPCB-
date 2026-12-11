@@ -211,7 +211,7 @@ license: MIT
 | # | 装什么 | 缺了会怎样 | 怎么确认 | 去哪补 |
 |---|---|---|---|---|
 | 1 | Trace 仓库 + Python 3 | 所有命令不可用 | `./bin/trace --version` | 本仓库 README |
-| 2 | skill（本文件） | AI 不知道用哪条命令 | 客户端技能目录里有 `trace` | 安装器（尚未提供） |
+| 2 | skill（本文件） | AI 不知道用哪条命令 | 客户端技能目录里有 `trace` | 仓库根的 `install.sh` / `install.ps1`（幂等；`--dry-run` 先看计划，`--uninstall` 回滚） |
 | 3 | `easyeda` CLI + daemon | 落图/对账不可用（退出码 3） | `doctor` 的 `easyeda.path` / `daemon.ok` | easyeda-agent 安装说明 |
 | 4 | EDA Agent Connector `.eext` | 画布桥不通：`daemon.windows=0`、找不到窗口 | `doctor` 的 `easyeda.daemon` 段 | easyeda-agent 的 `references/environment-setup.md` |
 | 5 | trace-panel `.eext` | 只是没有面板；CLI 与求解不受影响 | 扩展管理器里有没有 Trace | 本仓库 `releases/`，导入一次 |
