@@ -10,11 +10,15 @@
    不把别的页面当成自己的板子。
 2. **工具不可用不等于通过**。找不到 easyeda、daemon 没起、返回码非 0、
    ``ok:false``，一律抛 :class:`CanvasUnavailable`，由 CLI 映射成退出码 3。
+3. **路径解析只有一处**（:func:`resolve_easyeda`）：``EASYEDA_BIN`` → ``PATH`` →
+   ``~/.local/bin`` → ``/usr/local/bin`` → ``~/bin``。``doctor`` 复用它，
+   不再自己写一份；显式配置错了就报错，不静默回退到另一个二进制。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,7 +28,15 @@ DEFAULT_TIMEOUT = 120.0
 
 
 class CanvasMissing(RuntimeError):
-    """easyeda CLI 不存在（画布读写的前提）。"""
+    """easyeda CLI 不存在（画布读写的前提）。
+
+    ``configured`` 区分两种缺失：**没装**（去装）与**显式配置错了**
+    （``EASYEDA_BIN`` 指向不可执行的文件）。后者是配置错误，不能当"未安装"放行。
+    """
+
+    def __init__(self, message: str, *, configured: bool = False):
+        super().__init__(message)
+        self.configured = configured
 
 
 class CanvasUnavailable(RuntimeError):
@@ -35,19 +47,56 @@ class StaleRead(RuntimeError):
     """回读拿到的不是目标页面（连接器切换未完成）。"""
 
 
-def binary() -> str:
-    """找 easyeda CLI：PATH 优先，其次 ~/.local/bin。"""
+def _candidates() -> list[tuple[Path, str]]:
+    """兜底查找位置。单独抽成函数，测试才能在不碰真实 home 的前提下验第四条。"""
+    return [(Path.home() / ".local/bin/easyeda", "~/.local/bin"),
+            (Path("/usr/local/bin/easyeda"), "/usr/local/bin"),
+            (Path.home() / "bin/easyeda", "~/bin")]
+
+
+def resolve_easyeda() -> tuple[str, str]:
+    """找 easyeda CLI，返回 (路径, 来源)。
+
+    顺序：``EASYEDA_BIN`` → ``PATH`` → ``~/.local/bin`` → ``/usr/local/bin`` → ``~/bin``。
+    解析只在这里做一份（``cmd_doctor`` 复用它），来源一并返回——
+    doctor 要回答「命中的是哪一级」，就不能只回一个路径。
+
+    ``EASYEDA_BIN`` 显式给了却不可执行时**报错而不回退**：它是写入口，
+    "跑了但用了另一个二进制"比"找不到"更难发现（与静默 1.0 同一类问题）。
+    """
+    raw = os.environ.get("EASYEDA_BIN")
+    if raw:
+        p = Path(raw).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p), "环境变量 EASYEDA_BIN"
+        raise CanvasMissing(
+            f"EASYEDA_BIN={raw} 不是可执行文件：显式配置错了不会静默回退"
+            "（修正它，或 unset 让 PATH 决定）", configured=True)
     hit = shutil.which("easyeda")
     if hit:
-        return hit
-    for cand in (Path.home() / ".local/bin/easyeda",
-                 Path("/usr/local/bin/easyeda"),
-                 Path.home() / "bin/easyeda"):
-        if cand.exists():
-            return str(cand)
+        return hit, "PATH"
+    for cand, source in _candidates():
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand), source
     raise CanvasMissing(
         "未找到 easyeda CLI（画布读写需要）。安装 easyeda-agent 后重试；"
         "本命令不会在缺失时假装对账通过")
+
+
+def binary() -> str:
+    """easyeda CLI 路径（``run_easyeda`` 用）；来源信息见 :func:`resolve_easyeda`。"""
+    return resolve_easyeda()[0]
+
+
+def cli_version(exe: str, *, timeout: float = 10.0) -> str | None:
+    """``easyeda --version`` 的首行（如 ``easyeda-agent v1.25.2``）；失败返回 None。"""
+    try:
+        proc = subprocess.run([exe, "--version"], capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = (proc.stdout or proc.stderr).strip().splitlines()
+    return lines[0].strip() if lines else None
 
 
 def run_easyeda(args: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> tuple[int, str, str]:
@@ -86,34 +135,47 @@ def _envelope(args: list[str], *, timeout: float = DEFAULT_TIMEOUT) -> dict:
     return payload
 
 
-def daemon_ok() -> bool:
-    """daemon 在跑，且至少有一个已连接的 EDA 窗口。
+def _no_daemon(reason: str) -> dict:
+    return {"ok": False, "windows": 0, "connector_version": None,
+            "easyeda_version": None, "reason": reason}
 
-    ``daemon health`` 不是纯 JSON 信封（JSON 后面还跟人读的 ✓ 行），
-    所以这里单独解析：取第一段 JSON，看 ``found.windows`` 是否非空。
-    只看"进程在"不够——没有窗口连接就落不了图。
+
+def daemon_status() -> dict:
+    """daemon 状态：``ok`` / ``windows`` / 版本 / ``reason``。
+
+    只看"进程在"不够——没有窗口连接就落不了图。``daemon health`` 不是纯 JSON 信封
+    （JSON 后面还跟人读的 ✓ 行），所以取第一段 JSON；窗口列表在不同版本里挂在
+    ``found.windows`` 或 ``found.raw.windows`` 下。
     """
     try:
         code, out, _ = run_easyeda(["daemon", "health"], timeout=20)
     except CanvasMissing:
         raise
-    except CanvasUnavailable:
-        return False
+    except CanvasUnavailable as exc:
+        return _no_daemon(str(exc))
     if code != 0:
-        return False
+        return _no_daemon(f"daemon health 退出码 {code}")
     start = out.find("{")
     if start < 0:
-        return False
+        return _no_daemon("daemon health 输出不是 JSON（daemon 未启动？）")
     try:
         payload, _ = json.JSONDecoder().raw_decode(out[start:])
     except json.JSONDecodeError:
-        return False
+        return _no_daemon("daemon health 输出不是 JSON（daemon 未启动？）")
     found = payload.get("found") or {}
     if not found:
-        return False
-    # 窗口列表在不同版本里挂在 found.windows 或 found.raw.windows 下
+        return _no_daemon("daemon 未找到（未启动或端口不在 60832–60841）")
     windows = found.get("windows") or (found.get("raw") or {}).get("windows") or []
-    return bool(windows)
+    first = windows[0] if windows else {}
+    return {"ok": bool(windows), "windows": len(windows),
+            "connector_version": first.get("connectorVersion"),
+            "easyeda_version": first.get("easyedaVersion"),
+            "reason": None if windows else "daemon 在跑，但没有已连接的 EDA 窗口"}
+
+
+def daemon_ok() -> bool:
+    """daemon 在跑，且至少有一个已连接的 EDA 窗口。"""
+    return daemon_status()["ok"]
 
 
 def resolve_page(page: str) -> str:

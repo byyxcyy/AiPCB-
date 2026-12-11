@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import shutil
 import sys
 from pathlib import Path
 
@@ -129,95 +128,260 @@ def _disp_width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
-    from .params import DATA_ROOT
+def _doctor_check(cid: str, label: str, status: str, display: str, **raw) -> dict:
+    """一条体检结果。人类输出读 ``display``，JSON 读 ``raw``——同一处生成，不双写。"""
+    return {"id": cid, "label": label, "status": status, "display": display, "raw": raw}
 
-    checks = []
-    checks.append(("python", sys.version.split()[0], "ok"))
-    checks.append(("trace", __version__, "ok"))
+
+def _probe_easyeda() -> dict:
+    try:
+        path, source = canvas.resolve_easyeda()
+    except canvas.CanvasMissing as exc:
+        return {"path": None, "source": None, "version": None,
+                "reason": str(exc), "configured": bool(exc.configured)}
+    return {"path": path, "source": source,
+            "version": canvas.cli_version(path), "reason": None,
+            "configured": False}
+
+
+def _probe_daemon() -> dict:
+    try:
+        return canvas.daemon_status()
+    except canvas.CanvasMissing as exc:
+        return {"ok": False, "windows": 0, "connector_version": None,
+                "easyeda_version": None, "reason": str(exc)}
+
+
+def _probe_ngspice() -> dict | None:
+    hit = spice.find_ngspice()
+    if not hit:
+        return None
+    binary, source = hit
+    return {"path": str(binary), "version": spice.version_of(binary), "source": source}
+
+
+def doctor_checks(*, python=None, params=None, chips=None, ldos=None,
+                  easyeda=None, daemon=None, ngspice=None) -> list[dict]:
+    """体检项，顺序即输出顺序。
+
+    关键字参数只为测试注入（假参数表 / 假探测结果）；默认走真实探测。
+    每条都是 ``{id, label, status, display, raw}``：
+    ``display`` 是**唯一**的人类可读串，``raw`` 是给 JSON 与门禁用的数值。
+    """
+    checks: list[dict] = []
+    py = python if python is not None else {
+        "version": sys.version.split()[0], "executable": sys.executable}
+    checks.append(_doctor_check("python", "python", "ok", py["version"],
+                                version=py["version"],
+                                executable=py["executable"]))
+    checks.append(_doctor_check("trace", "trace", "ok", __version__, version=__version__))
     for rel in ("topologies/rc_lpf.json", "topologies/divider.json",
                 "topologies/sallen_key.json", "topologies/ldo_stability.json",
                 "params/params.json", "chips/opamps.json", "chips/ldos.json"):
         p = DATA_ROOT / rel
-        checks.append((rel, "present" if p.exists() else "MISSING",
-                       "ok" if p.exists() else "fail"))
+        checks.append(_doctor_check(f"file:{rel}", rel,
+                                    "ok" if p.exists() else "fail",
+                                    "present" if p.exists() else "MISSING",
+                                    path=str(p), present=p.exists()))
     try:
-        table = ParamTable()
+        table = params if params is not None else ParamTable()
         st = table.stats()
-        status = "ok" if st["known_pct"] >= 0.80 else "fail"
-        checks.append(("params 容差覆盖",
-                       f"{st['known']}/{st['count']} = {100*st['known_pct']:.0f}%"
-                       f"（目标 ≥80%）", status))
+        checks.append(_doctor_check(
+            "params-coverage", "params 容差覆盖",
+            "ok" if st["known_pct"] >= 0.80 else "fail",
+            f"{st['known']}/{st['count']} = {100*st['known_pct']:.0f}%（目标 ≥80%）",
+            stats=st))
         au = table.audit()
-        trace_status = "ok" if not au["hard"] else "fail"
-        checks.append(("params 溯源",
-                       f"来源+日期 {st['with_source']}/{st['count']}，"
-                       f"手册页码 {st['with_datasheet_pages']}/{st['count']}",
-                       trace_status))
-        bias_status = "ok" if st["with_dc_bias"] >= st["capacitors"] else "warn"
-        checks.append(("params 偏压曲线",
-                       f"{st['with_dc_bias']}/{st['capacitors']} 只电容有曲线",
-                       bias_status))
-        esr_status = "ok" if st["with_esr"] >= st["capacitors"] else "warn"
-        checks.append(("params ESR 曲线",
-                       f"{st['with_esr']}/{st['capacitors']} 只电容有 ESR 曲线",
-                       esr_status))
-        dist_status = "ok" if st["with_distribution"] >= st["tolerance_applicable"] else "warn"
-        checks.append(("params 容差分布",
-                       f"{st['with_distribution']}/{st['count']} 条声明分布"
-                       "（其余 MC 用均匀）", dist_status))
+        checks.append(_doctor_check(
+            "params-traceability", "params 溯源",
+            "ok" if not au["hard"] else "fail",
+            f"来源+日期 {st['with_source']}/{st['count']}，"
+            f"手册页码 {st['with_datasheet_pages']}/{st['count']}",
+            hard=au["hard"], warn_count=len(au.get("warn") or [])))
+        checks.append(_doctor_check(
+            "params-dc-bias", "params 偏压曲线",
+            "ok" if st["with_dc_bias"] >= st["capacitors"] else "warn",
+            f"{st['with_dc_bias']}/{st['capacitors']} 只电容有曲线",
+            with_dc_bias=st["with_dc_bias"], capacitors=st["capacitors"]))
+        checks.append(_doctor_check(
+            "params-esr", "params ESR 曲线",
+            "ok" if st["with_esr"] >= st["capacitors"] else "warn",
+            f"{st['with_esr']}/{st['capacitors']} 只电容有 ESR 曲线",
+            with_esr=st["with_esr"], capacitors=st["capacitors"]))
+        checks.append(_doctor_check(
+            "params-distribution", "params 容差分布",
+            "ok" if st["with_distribution"] >= st["tolerance_applicable"] else "warn",
+            f"{st['with_distribution']}/{st['count']} 条声明分布"
+            "（其余 MC 用均匀）",
+            with_distribution=st["with_distribution"], count=st["count"]))
     except ParamError as exc:
-        checks.append(("params", str(exc).splitlines()[0], "fail"))
+        first = str(exc).splitlines()[0]
+        checks.append(_doctor_check("params", "params", "fail", first, error=first))
     try:
-        chips = ChipTable()
-        checks.append(("chips 芯片库",
-                       f"{len(chips.records)} 条（库身份 + 引脚映射 + 库规格）",
-                       "ok" if chips.records else "warn"))
+        chip_table = chips if chips is not None else ChipTable()
+        checks.append(_doctor_check(
+            "chips", "chips 芯片库",
+            "ok" if chip_table.records else "warn",
+            f"{len(chip_table.records)} 条（库身份 + 引脚映射 + 库规格）",
+            count=len(chip_table.records)))
     except ChipError as exc:
-        checks.append(("chips 芯片库", str(exc).splitlines()[0], "fail"))
+        first = str(exc).splitlines()[0]
+        checks.append(_doctor_check("chips", "chips 芯片库", "fail", first, error=first))
     try:
-        from .chips import LdoTable
-        ldos = LdoTable()
-        stable = sum(1 for c in ldos.list() if c.esr_window)
-        checks.append(("ldos LDO 芯片库",
-                       f"{len(ldos.records)} 条（{stable} 条有 ESR 窗口）",
-                       "ok" if ldos.records else "warn"))
+        ldo_table = ldos if ldos is not None else LdoTable()
+        stable = sum(1 for c in ldo_table.list() if c.esr_window)
+        checks.append(_doctor_check(
+            "ldos", "ldos LDO 芯片库",
+            "ok" if ldo_table.records else "warn",
+            f"{len(ldo_table.records)} 条（{stable} 条有 ESR 窗口）",
+            count=len(ldo_table.records), with_esr_window=stable))
     except ChipError as exc:
-        checks.append(("ldos LDO 芯片库", str(exc).splitlines()[0], "fail"))
+        first = str(exc).splitlines()[0]
+        checks.append(_doctor_check("ldos", "ldos LDO 芯片库", "fail", first, error=first))
 
-    easyeda = shutil.which("easyeda")
-    if not easyeda:
-        for cand in (Path.home() / ".local/bin/easyeda",
-                     Path("/usr/local/bin/easyeda"),
-                     Path.home() / "bin/easyeda"):
-            if cand.exists():
-                easyeda = str(cand)
-                break
-    checks.append(("easyeda CLI", easyeda or "未安装（画布读写需要）",
-                   "ok" if easyeda else "warn"))
-    if easyeda:
-        try:
-            connected = canvas.daemon_ok()
-        except canvas.CanvasMissing:
-            connected = False
-        checks.append(("画布连接",
-                       "daemon 就绪（可落图/对账）" if connected
-                       else "daemon 未连接（落图需要；只做计算/仿真可忽略）",
-                       "ok" if connected else "warn"))
+    ee = easyeda if easyeda is not None else _probe_easyeda()
+    configured = bool(ee.get("configured"))
+    checks.append(_doctor_check(
+        "easyeda", "easyeda CLI",
+        "fail" if configured else ("ok" if ee.get("path") else "warn"),
+        ("EASYEDA_BIN 指向的路径不可执行（修正或 unset；详 --json 的 reason）"
+         if configured else ee.get("path") or "未安装（画布读写需要）"),
+        path=ee.get("path"), source=ee.get("source"),
+        version=ee.get("version"), reason=ee.get("reason"),
+        configured=configured))
+    if ee.get("path"):
+        dm = daemon if daemon is not None else _probe_daemon()
+        connected = bool(dm.get("ok"))
+        checks.append(_doctor_check(
+            "daemon", "画布连接",
+            "ok" if connected else "warn",
+            "daemon 就绪（可落图/对账）" if connected
+            else "daemon 未连接（落图需要；只做计算/仿真可忽略）",
+            ok=connected, windows=dm.get("windows", 0),
+            connector_version=dm.get("connector_version"),
+            easyeda_version=dm.get("easyeda_version"),
+            reason=dm.get("reason")))
 
-    hit = spice.find_ngspice()
-    if hit:
-        binary, origin = hit
-        checks.append(("ngspice", f"{spice.version_of(binary)}  {binary}（{origin}）", "ok"))
+    ng = ngspice if ngspice is not None else _probe_ngspice()
+    if ng:
+        checks.append(_doctor_check(
+            "ngspice", "ngspice", "ok",
+            f"{ng['version']}  {ng['path']}（{ng['source']}）", **ng))
     else:
-        checks.append(("ngspice", "未找到（阶段 2 对拍需要；可运行 tools/fetch_ngspice.sh）",
-                       "warn"))
-    fmt_width = max(_disp_width(c[0]) for c in checks)
-    for name, value, status in checks:
-        mark = {"ok": "✓", "warn": "⚠", "fail": "✗"}[status]
-        pad = " " * (fmt_width - _disp_width(name))
-        print(f"{mark} {name}{pad}  {value}")
-    return 0 if all(c[2] != "fail" for c in checks) else 1
+        checks.append(_doctor_check(
+            "ngspice", "ngspice", "warn",
+            "未找到（阶段 2 对拍需要；可运行 tools/fetch_ngspice.sh）",
+            path=None, version=None, source=None, reason="未找到 ngspice"))
+    return checks
+
+
+def render_doctor_text(checks: list[dict]) -> str:
+    """人类可读输出：逐字沿用 v0.15 的格式（列宽按 CJK 全角 2 列算）。"""
+    fmt_width = max(_disp_width(c["label"]) for c in checks)
+    lines = []
+    for c in checks:
+        mark = {"ok": "✓", "warn": "⚠", "fail": "✗"}[c["status"]]
+        pad = " " * (fmt_width - _disp_width(c["label"]))
+        lines.append(f"{mark} {c['label']}{pad}  {c['display']}")
+    return "\n".join(lines)
+
+
+def doctor_report(checks: list[dict]) -> dict:
+    """把同一份 checks 渲染成 JSON。``ok`` 与退出码同义：没有 ``fail`` 才是 0。"""
+    by = {c["id"]: c for c in checks}
+
+    def raw(cid: str) -> dict:
+        return by.get(cid, {}).get("raw") or {}
+
+    def failed(*prefixes: str) -> bool:
+        return any(c["status"] == "fail" and c["id"].startswith(prefixes) for c in checks)
+
+    files = {c["label"]: bool(c["raw"].get("present"))
+             for c in checks if c["id"].startswith("file:")}
+    cov = raw("params-coverage")
+    if "stats" in cov:
+        st = cov["stats"]
+        params = {
+            "ok": not failed("params"),
+            "path": st["path"], "schema_version": st["schema_version"],
+            "count": st["count"], "known": st["known"], "known_pct": st["known_pct"],
+            "tolerance_applicable": st["tolerance_applicable"],
+            "applicable_known": st["applicable_known"],
+            "applicable_known_pct": st["applicable_known_pct"],
+            "with_source": st["with_source"],
+            "with_datasheet_pages": st["with_datasheet_pages"],
+            "with_dc_bias": st["with_dc_bias"], "with_esr": st["with_esr"],
+            "with_distribution": st["with_distribution"],
+            "capacitors": st["capacitors"], "by_kind": st["by_kind"],
+            "audit": {"ok": not failed("params-traceability"),
+                      "hard": raw("params-traceability").get("hard") or [],
+                      "warn_count": raw("params-traceability").get("warn_count", 0)},
+        }
+    else:
+        params = {"ok": False, "error": raw("params").get("error")}
+
+    chips_raw, ldos_raw = raw("chips"), raw("ldos")
+    chips = ({"opamps": chips_raw.get("count")} if "count" in chips_raw
+             else {"opamps": None, "error": chips_raw.get("error")})
+    ldos = ({"count": ldos_raw.get("count"),
+             "with_esr_window": ldos_raw.get("with_esr_window")}
+            if "count" in ldos_raw
+            else {"count": None, "with_esr_window": None,
+                  "error": ldos_raw.get("error")})
+
+    ee_raw, dm_raw = raw("easyeda"), raw("daemon")
+    daemon_sec = None
+    if "daemon" in by:
+        daemon_sec = {"ok": bool(dm_raw.get("ok")),
+                      "windows": dm_raw.get("windows", 0),
+                      "connector_version": dm_raw.get("connector_version"),
+                      "easyeda_version": dm_raw.get("easyeda_version"),
+                      "reason": dm_raw.get("reason")}
+    elif not ee_raw.get("path"):
+        daemon_sec = {"ok": False, "windows": 0, "connector_version": None,
+                      "easyeda_version": None,
+                      "reason": "没有 easyeda CLI，画布连接无从谈起"}
+    easyeda_sec = {"path": ee_raw.get("path"), "source": ee_raw.get("source"),
+                   "version": ee_raw.get("version"),
+                   "configured": bool(ee_raw.get("configured")),
+                   "daemon": daemon_sec,
+                   "reason": ee_raw.get("reason")}
+
+    ng_raw = raw("ngspice")
+    ngspice_sec = {"path": ng_raw.get("path"), "version": ng_raw.get("version"),
+                   "source": ng_raw.get("source"),
+                   "reason": None if ng_raw.get("path") else "未找到 ngspice"}
+
+    return {
+        "schema": "trace.doctor/1",
+        "ok": not any(c["status"] == "fail" for c in checks),
+        "version": __version__,
+        "python": {"version": raw("python").get("version"),
+                   "executable": raw("python").get("executable")},
+        "capabilities": {
+            "compute": not failed("file:", "params", "chips", "ldos"),
+            "simulate": bool(ng_raw.get("path")),
+            "canvas": bool(ee_raw.get("path") and (dm_raw or {}).get("ok")),
+        },
+        "data": {"root": str(DATA_ROOT), "files": files},
+        "params": params,
+        "chips": chips,
+        "ldos": ldos,
+        "easyeda": easyeda_sec,
+        "ngspice": ngspice_sec,
+        "checks": [{k: c[k] for k in ("id", "label", "status", "display")}
+                   for c in checks],
+    }
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    checks = doctor_checks()
+    report = doctor_report(checks)
+    if getattr(args, "json", False):
+        _dump(report)
+    else:
+        print(render_doctor_text(checks))
+    return 0 if report["ok"] else 1
 
 
 def _tempco_ppm(rec) -> float | None:
@@ -1857,7 +2021,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"trace {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("doctor", help="环境与数据体检").set_defaults(func=cmd_doctor)
+    pd = sub.add_parser("doctor", help="环境与数据体检")
+    pd.add_argument("--json", action="store_true",
+                    help="机读输出（同一份 checks 渲染两遍；缺项给 null + reason）")
+    pd.set_defaults(func=cmd_doctor)
 
     for name, help_text in (("solve", "给定指标反解元件值"),
                             ("simulate", "AC 扫频 + 容差包络 + Monte Carlo"),
