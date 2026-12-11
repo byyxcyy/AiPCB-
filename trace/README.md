@@ -17,6 +17,7 @@
 ```
 trace/
 ├─ bin/trace            启动器（纯 PYTHONPATH，无需安装）
+├─ SKILL.md             AI 入口（v0.16 第 3 步）：任务配方 / JSON 契约 / 安装面排障
 ├─ eext/                     EasyEDA Pro 扩展源码：清单模板 + 入口脚本（面板由构建期内联）
 ├─ dist/                     构建目录（被忽略）：生成的 trace-panel-<版本>.eext
 ├─ releases/                 随仓库发布的扩展包 + SHA256SUMS（clone 下来就能装）
@@ -162,6 +163,20 @@ bin/trace reconcile --plan out/layout/s3_rc/plan.json   # 随时重核对
 
 退出码统一为：`0` match / `2` mismatch 或 infeasible / `3` 工具不可用或运行失败。
 **工具不可用不算一致**，报告里不会出现 `match`。
+
+## AI 入口（`SKILL.md`，v0.16 第 3 步）
+
+`SKILL.md` 是给 AI 客户端读的入口：何时用/不用、`doctor --json` 前置自检、
+四个拓扑的任务配方、`--json` 与退出码契约、三条禁忌、按安装面排障。
+它**不写任何绝对路径**（画布路径从 `doctor --json` 的 `easyeda.path` 取），
+安装步骤只指向 easyeda-agent 的 `references/environment-setup.md`。
+
+```bash
+PYTHONPATH=service python3 -m unittest service.tests.test_skill -v   # 6 条契约
+```
+
+安装器还没做：现在要把 skill 给某个客户端用，需手工链接/复制到它的技能目录
+（v0.16 第 4 步）。
 
 ## 已实现的判据（不是建议，是会报错的）
 
