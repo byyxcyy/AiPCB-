@@ -65,8 +65,8 @@ license: MIT
 需要直接调 `easyeda` 读画布时，用 `easyeda.path` 指向的那个程序
 （它不一定在 PATH 上）；写画布仍只经 `layout --apply`。
 
-`doctor.version` 是发布版本；文档里的 v0.16 是开发步号，不是版本号
-（v0.16 全部做完才升版本）。
+`doctor.version` 是发布版本（当前 0.16.0）；设计文档里的 v0.16 是开发批号。
+两者不一致时以 `doctor.version` 为准，不要照文档猜。
 
 ## 3. 任务配方
 

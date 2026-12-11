@@ -12,7 +12,91 @@
 `./bin/eda-design` 保留了一个 shim（打印提示后转给 `./bin/trace`，v1.0 移除）。
 扩展 uuid 不变，所以升级是替换同一个菜单项。
 
-## 现在的形态（v0.15，可跑）
+## 安装（从零开始，约 10 分钟）
+
+Trace 的计算面只用 Python 标准库：**仓库 + Python** 就能求解、判据、出报告；
+画布读写、SPICE 对拍与浮窗面板是可选层。安装是六件事（对应四个安装面），
+缺一件就少一条能力，`doctor` 会逐条指出缺的是哪层、怎么补（不是"服务挂了"）。
+
+| # | 装什么 | 谁提供 | 缺了会怎样 | 怎么装 |
+|---|---|---|---|---|
+| 1 | 仓库 + Python ≥3.9 | 本项目 | 什么都不能算（3.14.8 实测） | `git clone`，见下 |
+| 2 | `easyeda` CLI + daemon | easyeda-agent | 落图/对账不可用（`capabilities.canvas=false`） | 见第二步 |
+| 3 | **EDA Agent Connector** `.eext` | easyeda-agent | 同上：没有画布桥 | 首次人工导入 `.eext` |
+| 4 | skill（各 AI 客户端目录） | 本项目 | AI 不会用这些命令 | `./install.sh`（可选） |
+| 5 | `trace-panel-<版本>.eext` | 本项目 | 没有浮窗面板；数值与落图仍可用 | 导入 `releases/` 里的包（可选） |
+| 6 | ngspice | 本项目脚本 | `xcheck` 对拍不可用（`capabilities.simulate=false`） | `tools/fetch_ngspice.sh`（可选） |
+
+**两个 `.eext` 不是一回事**（第一次装最容易在这里误判）：EDA Agent Connector 是
+easyeda-agent 的**画布桥**，没有它 `layout --apply` / `reconcile` 直接不可用；
+`trace-panel-<版本>.eext` 是 Trace 的**只读浮窗面板**，没有它 CLI 数值照算、落图照做。
+前者按 major.minor 与 easyeda CLI 兼容，后者必须与服务**精确同版**（否则拒绝开窗）。
+
+### 第一步：拿到仓库，算一张 RC 低通（不需要 EasyEDA）
+
+```bash
+git clone https://github.com/byyxcyy/AiPCB-.git AiPCB
+cd AiPCB/trace
+./bin/trace doctor                 # ✓ 计算/仿真；⚠ 画布 = 还没装 easyeda-agent
+./bin/trace solve --topo rc_lpf --fc 1k --rs 100 --rl 1M
+```
+
+`doctor` 的退出码：`0` 没有 fail（缺画布/缺曲线只是 warn）、`1` 有 fail（数据缺失、
+配置错误或仓库不完整）。**缺画布不影响求解**；要落图再看 `capabilities.canvas`。
+
+### 第二步：装画布桥（只有落图/对账才需要）
+
+```bash
+# easyeda-agent 的 CLI + daemon + Connector；安装与版本对账以它的文档为准：
+# https://github.com/zhoushoujianwork/easyeda-agent
+curl -fsSL https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.sh | bash
+easyeda daemon start
+
+# EasyEDA Pro：高级 → 扩展管理器 → 导入 EDA Agent Connector .eext → 启用
+#             扩展配置里勾「允许外部交互」（默认关闭）
+./bin/trace doctor                 # 期望：✓ easyeda CLI、✓ 画布连接
+```
+
+Windows 用 easyeda-agent 的 `install.ps1`（同源）。`easyeda` 不在 `PATH` 也能用：
+Trace 的路径解析顺序是 `EASYEDA_BIN` → `PATH` → `~/.local/bin` → `/usr/local/bin` → `~/bin`，
+`doctor --json` 的 `easyeda.source` 会写明命中的是哪一级。**不要自己拼路径**。
+
+### 第三步：落到一个空页，回读对账
+
+在 EasyEDA 里新建一页原理图（或找一个空页），然后：
+
+```bash
+./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+    --r-part C21190 --c-part C14663 --page <空页> --report first_rc     # 只出计划
+# 看懂计划（器件/网络/位号避让）再加 --apply：
+./bin/trace layout --topo rc_lpf --fc 1.45k --rs 100 --rl 1M \
+    --r-part C21190 --c-part C14663 --page <空页> --apply --report first_rc
+./bin/trace reconcile --plan out/layout/first_rc/plan.json              # 独立复核
+```
+
+期望结尾 `结论: match（8 条判据，0 条未通过）`，退出码 0。差异会精确到引脚
+（如 `R7.2: 画布 OUT_TYPO / 设计 OUT`）并退出 2；工具不可用退出 3，**不会**写成"大致一致"，
+也**不会**自动改画布"修成看起来对"。落图后 `deck`/`xcheck --from-canvas` 可把画布上
+实际是什么与模型 deck 做结构核对。
+
+### 可选：AI skill、面板、SPICE
+
+```bash
+./install.sh --dry-run             # 预览：将链接到哪些客户端 skills 目录（零写入）
+./install.sh                       # 探测 claude/codex/dsh → 链接 skill → 跑 doctor
+./bin/trace serve --port 8765      # 面板服务（前台）
+# 另一终端：导入 releases/trace-panel-0.16.0.eext，再打开
+./bin/trace panel
+tools/fetch_ngspice.sh             # 解包 ngspice 到 .tools/（不需要 root）
+```
+
+`install.sh` 只写客户端技能目录（如 `~/.claude/skills/trace/SKILL.md`），不碰仓库、
+不改 `PATH`、不改客户端配置；`--uninstall` 只删它自己装的。没探测到客户端时它退出 2
+并提示用 `--skill-dir` 指定——**这不影响 Trace 本体**，只是 skill 没装。
+
+装完仍有三件人工（安装器只打印、不代做）：导入两个 `.eext`、勾「允许外部交互」、起 daemon。
+
+## 现在的形态（v0.16.0，可跑）
 
 ```
 trace/
@@ -57,7 +141,7 @@ trace/
 │  ├─ eext.py                打包 .eext：面板内联（同源）、版本注入、只读白名单、确定性 zip
 │  └─ cli.py                 solve / simulate / xcheck / layout / deck / params / reconcile / panel / eext / doctor / serve
 ├─ panel/                    面板前端（无构建步骤：index.html + panel.js + panel.css）
-└─ service/tests/            回归测试（444 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
+└─ service/tests/            回归测试（448 个；无 ngspice/node/EDA 时相关集成测试自动跳过）
 ```
 
 ## 命令
@@ -133,7 +217,7 @@ curl -s localhost:8765/health
 curl -s -X POST localhost:8765/solve -d '{"topo":"rc_lpf","fc":"1k","rs":"1k","rl":"10k"}'
 
 # 打包 .eext（v0.9）：面板前端内联成同源页面；确定性的字节，版本从 __version__ 注入
-bin/trace eext                        # dist/trace-panel-0.15.0.eext + sha256
+bin/trace eext                        # dist/trace-panel-0.16.0.eext + sha256
 ./tools/make_release.sh               # 构建并复制到 releases/（含 SHA256SUMS）
 #   装一次：EasyEDA → 高级 → 扩展管理器 → 导入 .eext → 启用 → 配置里勾「允许外部交互」
 #   之后：高级 → trace → 打开设计面板（或扩展设置里勾「显示在顶部菜单」）
@@ -339,8 +423,8 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 | 容差分布 | 阻容按"规格限 = 3σ"截断正态，这是**工程假设**，不是厂商分布 |
 | 连接方式 | 网络标签（电气等价），不是逐条导线；视觉路由属阶段 4 |
 | 面板 | 已是 `.eext`（面板内联、浮窗 + 版本门禁）；覆盖 rc_lpf / divider / sallen_key / ldo_stability；不监听画布事件；分压无 MC/容差带；LDO 无 SPICE 按钮 |
-| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级 0.15 后要重新导入 .eext |
-| 版本 | `__version__ = 0.15.0`；扩展与服务必须同版才能开窗 |
+| 面板依赖 | 需要本机 `serve` 在跑；扩展需勾“允许外部交互”；端口固定 8765；升级后必须重新导入同版 `.eext`（版本门禁） |
+| 版本 | `__version__ = 0.16.0`；扩展与服务必须同版才能开窗 |
 
 ## 路线
 
@@ -374,11 +458,12 @@ eext/                       ── bin/trace eext ──>  dist/trace-panel-<版
 - [x] v0.15 LDO 落图与面板：引脚表全归属（`ldos.json` v2 + 7 条校验 + `symbol_pins.py`）、
   设计网表（4 器件 / 3 网络 / 13 引脚）、真实画布 8 条判据全过（`pin_net 13/13`）、
   无 deck 改「值 + 引脚映射」同源、第四栏（ESR(f) + 窗口 + 工作点）、`.eext` 0.15.0；365 个测试通过
-- [x] v0.16 AI 接入（**进行中**）：`doctor --json` + `EASYEDA_BIN` 解析（第 1–2 步）、
+- [x] v0.16 AI 接入与文档收口（第 6 步 MCP 延后）：`doctor --json` + `EASYEDA_BIN` 解析（第 1–2 步）、
   `SKILL.md` + 6 条契约（第 3 步）、`install.sh` / `install.ps1` 安装器（第 4 步，
   27 条测试：临时 HOME 下预览零写入、只写 skill 目录、幂等、不覆盖、可回滚）、
   Windows 入口（第 5 步：`bin/trace.cmd` + `tracelab/exe.py`，31 条测试；
-  **未在 Windows 实测**，只有审阅级验收）；MCP 未做；444 个测试通过
+  **未在 Windows 实测**，只有审阅级验收）、文档收口（第 7 步：README 安装节 + 新用户走查
+  到 `layout --apply` + 版本 0.16.0 + 发布物重建）；MCP 未做；448 个测试通过
 - [ ] 画布事件联动（`eda.pcb_Event` / 编辑事件 → 面板重算）
 - [ ] 导线级路由（当前用网络标签连接）；多页落图
 - [ ] `easyeda sch netlist --type spice` 真实导出接入（宿主修复前用画布 deck 替代）
