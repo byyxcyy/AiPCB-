@@ -1,4 +1,5 @@
 {
+  "schema": "trace.topology/1",
   "id": "topo.divider",
   "kind": "topology",
   "title": "电阻分压",
@@ -58,6 +59,167 @@
     }
   ],
   "requirements": {},
+  "capabilities": {
+    "solve": true,
+    "stress": false,
+    "simulate": false,
+    "xcheck": true,
+    "deck": true,
+    "canvas_deck": true,
+    "design": true,
+    "layout": true,
+    "suggest": false
+  },
+  "inputs": [
+    {
+      "name": "vin",
+      "label": "输入电压",
+      "unit": "V",
+      "type": "float",
+      "required": true,
+      "range": [
+        0,
+        1000
+      ],
+      "note": "板外激励：进 deck 不落图（ADR-013）"
+    },
+    {
+      "name": "vout",
+      "label": "目标输出电压",
+      "unit": "V",
+      "type": "float",
+      "required": true,
+      "range": [
+        0,
+        1000
+      ],
+      "note": "必须 0 < vout < vin"
+    },
+    {
+      "name": "i_ma",
+      "label": "分压支路电流",
+      "unit": "mA",
+      "type": "float",
+      "required": false,
+      "range": [
+        0,
+        10000
+      ],
+      "note": "与 --r-total 至少给一个；面板只暴露这一项，没给时求解器报错"
+    },
+    {
+      "name": "rl",
+      "label": "负载阻抗",
+      "unit": "Ω",
+      "type": "float",
+      "required": false,
+      "default": "inf",
+      "note": "inf = 开路；板外边界，进 deck 不落图"
+    },
+    {
+      "name": "r1_part",
+      "label": "上臂电阻料号",
+      "type": "part",
+      "roles": [
+        "R1"
+      ],
+      "required": false,
+      "group": "binding",
+      "note": "可只绑一颗，另一颗仍按 E96 反解（ADR-010）"
+    },
+    {
+      "name": "r2_part",
+      "label": "下臂电阻料号",
+      "type": "part",
+      "roles": [
+        "R2"
+      ],
+      "required": false,
+      "group": "binding"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "summary",
+      "label": "分压结果",
+      "source": "result",
+      "visual": {
+        "kind": "table",
+        "columns": [
+          "R1_human",
+          "R2_human",
+          "vout_actual",
+          "vout_error_pct",
+          "i_divider_ma",
+          "p_divider_mw"
+        ]
+      }
+    }
+  ],
+  "parts": [
+    {
+      "role": "R1",
+      "kinds": [
+        "resistor"
+      ],
+      "label": "上臂电阻",
+      "required": true
+    },
+    {
+      "role": "R2",
+      "kinds": [
+        "resistor"
+      ],
+      "label": "下臂电阻",
+      "required": true
+    }
+  ],
+  "circuit": {
+    "nodes": [
+      "VIN",
+      "VOUT",
+      "GND"
+    ],
+    "parts": [
+      {
+        "role": "R1",
+        "type": "resistor",
+        "at": [
+          160,
+          90
+        ],
+        "orient": 90
+      },
+      {
+        "role": "R2",
+        "type": "resistor",
+        "at": [
+          160,
+          200
+        ],
+        "orient": 90
+      }
+    ],
+    "wires": [
+      [
+        "VIN",
+        "R1.a"
+      ],
+      [
+        "R1.b",
+        "VOUT"
+      ],
+      [
+        "VOUT",
+        "R2.a"
+      ],
+      [
+        "R2.b",
+        "GND"
+      ]
+    ],
+    "note": "板外 Vin / Rl 不在示意图上；分压没有 AC 仿真，MC 也不在覆盖范围（面板写明）"
+  },
   "validity": {
     "rules": [
       "负载电流 <= 10% 分压电流，否则 R2 被旁路、输出明显偏低"

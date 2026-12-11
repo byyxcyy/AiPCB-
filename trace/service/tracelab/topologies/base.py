@@ -62,6 +62,12 @@ class TopologyBase:
     can_deck = False
     #: 画布 connectivity → deck（只有 rc_lpf / divider 有映射；与模型 deck 无关）
     can_canvas_deck = False
+    #: 批 A 第 3 步：能力必须能被声明核对，所以"能不能"要有显式布尔值，
+    #: 不能靠"方法是否存在"猜（基类的 design/xcheck 是抛错的占位实现）。
+    can_design = False
+    can_layout = False
+    can_stress = False
+    can_suggest = False
 
     # ---- 求解（必有）----
     def solve(self, req) -> Outcome:            # pragma: no cover - 子类实现

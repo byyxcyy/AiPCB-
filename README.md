@@ -29,7 +29,10 @@
   版本 **0.16.0**，发布物 `trace-panel-0.16.0.eext` 重建
 - **扩展**：最小 `.eext`（面板内嵌同源 + 版本门禁 + 只读白名单 + 确定性 zip），
   发布物进 `releases/`（当前 `trace-panel-0.16.0.eext`）
-- **测试**：509 个；`./tools/panel_smoke.js` 做无浏览器渲染回归
+- **拓扑声明化（v0.17 批 A 第 0–3 步，版本仍 0.16.0）**：拓扑 = 声明 + 模块；四份声明写全
+  `inputs`/`outputs`/`parts`/`circuit`/`capabilities`，9 项能力与适配器逐项核对；CLI 与面板
+  尚未由声明生成（A4/B1），38 条 CLI 快照仍逐字不变
+- **测试**：535 个；`./tools/panel_smoke.js` 做无浏览器渲染回归
 
 ## 安装（从零开始，30 分钟内落到画布）
 

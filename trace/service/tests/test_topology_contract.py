@@ -189,6 +189,20 @@ class RegistryDriverValidationTest(unittest.TestCase):
             "maturity": "draft",
             "ports": [{"name": "IN"}],
             "validity": {"rules": ["R > 0"], "assumptions": ["集总"]},
+            # 批 A 第 3 步起注册表要求接口完整；能力全 false 才能和假适配器对上。
+            "capabilities": {name: name == "solve" for name in kernel.CAPABILITIES},
+            "inputs": [{"name": "fc", "label": "截止频率", "type": "float",
+                        "required": True},
+                       {"name": "r_part", "label": "电阻料号", "type": "part",
+                        "roles": ["R"], "required": False, "group": "binding"}],
+            "outputs": [{"name": "summary", "label": "结果", "source": "result",
+                         "visual": {"kind": "table", "columns": ["fc_actual_hz"]}}],
+            "parts": [{"role": "R", "kinds": ["resistor"], "label": "电阻",
+                       "required": True}],
+            "circuit": {"nodes": ["IN", "OUT", "GND"],
+                        "parts": [{"role": "R", "type": "resistor",
+                                   "at": [10, 10]}],
+                        "wires": [["IN", "R.a"], ["R.b", "OUT"], ["OUT", "GND"]]},
         }
 
     def _load(self, module):

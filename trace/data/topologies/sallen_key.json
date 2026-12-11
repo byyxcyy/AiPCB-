@@ -1,4 +1,5 @@
 {
+  "schema": "trace.topology/1",
   "id": "topo.sallen_key_lpf_unity",
   "kind": "topology",
   "title": "二阶 Sallen-Key 低通（单位增益）",
@@ -94,6 +95,373 @@
       "SR": ">=2*pi*fc*Vout_pk",
       "Iout": ">=Vout_pk/Rl"
     }
+  },
+  "capabilities": {
+    "solve": true,
+    "stress": false,
+    "simulate": true,
+    "xcheck": true,
+    "deck": true,
+    "canvas_deck": false,
+    "design": true,
+    "layout": true,
+    "suggest": false
+  },
+  "inputs": [
+    {
+      "name": "fc",
+      "label": "目标截止频率（−3dB）",
+      "unit": "Hz",
+      "type": "float",
+      "required": true,
+      "range": [
+        0.01,
+        1000000
+      ],
+      "note": "有效域 fc ≤ 100kHz（再高 GBW 要求 >10MHz）"
+    },
+    {
+      "name": "q",
+      "label": "品质因数 Q",
+      "type": "float",
+      "required": true,
+      "range": [
+        0.3,
+        20
+      ],
+      "note": "不猜默认值：Q 同时决定通带平坦度与过冲"
+    },
+    {
+      "name": "rs",
+      "label": "源阻抗",
+      "unit": "Ω",
+      "type": "float",
+      "required": false,
+      "default": 0,
+      "range": [
+        0,
+        1000000
+      ],
+      "note": "进闭式解（f0/Q 都含 Rs）；板外边界，不落图"
+    },
+    {
+      "name": "rl",
+      "label": "负载阻抗",
+      "unit": "Ω",
+      "type": "float",
+      "required": false,
+      "default": "inf",
+      "note": "只进 Iout 要求，不进传递函数（理想输出阻抗 0）"
+    },
+    {
+      "name": "vout_pk",
+      "label": "输出峰值",
+      "unit": "V",
+      "type": "float",
+      "required": false,
+      "range": [
+        0,
+        1000
+      ],
+      "group": "binding",
+      "note": "缺它时 SR / Iout 要求标未评估（unknown ≠ 0）"
+    },
+    {
+      "name": "r1_part",
+      "label": "R1 料号",
+      "type": "part",
+      "roles": [
+        "R1"
+      ],
+      "required": false,
+      "group": "binding",
+      "note": "四颗无源件必须同时绑定，否则剩下的由反解产生"
+    },
+    {
+      "name": "r2_part",
+      "label": "R2 料号",
+      "type": "part",
+      "roles": [
+        "R2"
+      ],
+      "required": false,
+      "group": "binding"
+    },
+    {
+      "name": "c1_part",
+      "label": "C1 料号",
+      "type": "part",
+      "roles": [
+        "C1"
+      ],
+      "required": false,
+      "group": "binding"
+    },
+    {
+      "name": "c2_part",
+      "label": "C2 料号",
+      "type": "part",
+      "roles": [
+        "C2"
+      ],
+      "required": false,
+      "group": "binding"
+    },
+    {
+      "name": "opamp_part",
+      "label": "运放",
+      "type": "chip",
+      "table": "opamps",
+      "roles": [
+        "U"
+      ],
+      "required": false,
+      "group": "binding",
+      "note": "芯片库条目：库身份 + 角色→引脚号映射 + GBW/SR/Iout（ADR-026）"
+    },
+    {
+      "name": "mc",
+      "label": "Monte Carlo 次数",
+      "type": "int",
+      "required": false,
+      "default": 200,
+      "range": [
+        0,
+        100000
+      ],
+      "group": "simulate",
+      "note": "fc 与 Q 各自出分布，不合并"
+    },
+    {
+      "name": "dist",
+      "label": "容差分布",
+      "type": "enum",
+      "choices": [
+        "auto",
+        "uniform",
+        "normal"
+      ],
+      "required": false,
+      "default": "auto",
+      "group": "simulate",
+      "note": "逐颗取参数表声明的分布（四颗规格可以不同）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "sweep",
+      "label": "幅频 / 相频",
+      "source": "sweep",
+      "unit": "dB, °",
+      "visual": {
+        "kind": "xy",
+        "x": "f_hz",
+        "series": [
+          "mag_db",
+          "phase_deg"
+        ]
+      }
+    },
+    {
+      "name": "envelope",
+      "label": "16 角容差包络",
+      "source": "sweep",
+      "unit": "dB",
+      "visual": {
+        "kind": "bands",
+        "x": "f_hz",
+        "series": [
+          "band_min_db",
+          "band_max_db"
+        ]
+      }
+    },
+    {
+      "name": "summary",
+      "label": "元件值与指标",
+      "source": "result",
+      "visual": {
+        "kind": "table",
+        "columns": [
+          "R1_human",
+          "R2_human",
+          "C1_human",
+          "C2_human",
+          "fc_actual_hz",
+          "q_actual"
+        ]
+      }
+    },
+    {
+      "name": "mc",
+      "label": "Monte Carlo（fc 与 Q 双分布）",
+      "source": "mc",
+      "visual": {
+        "kind": "table",
+        "columns": [
+          "fc_p05_hz",
+          "fc_p50_hz",
+          "fc_p95_hz",
+          "q_p05",
+          "q_p50",
+          "q_p95"
+        ]
+      }
+    }
+  ],
+  "parts": [
+    {
+      "role": "R1",
+      "kinds": [
+        "resistor"
+      ],
+      "label": "输入电阻",
+      "required": true
+    },
+    {
+      "role": "R2",
+      "kinds": [
+        "resistor"
+      ],
+      "label": "反馈电阻（等阻值 R1=R2）",
+      "required": true
+    },
+    {
+      "role": "C1",
+      "kinds": [
+        "capacitor"
+      ],
+      "label": "反馈电容",
+      "required": true
+    },
+    {
+      "role": "C2",
+      "kinds": [
+        "capacitor"
+      ],
+      "label": "对地电容",
+      "required": true
+    },
+    {
+      "role": "U",
+      "kinds": [
+        "opamp"
+      ],
+      "label": "运放（单位增益跟随器）",
+      "required": true
+    }
+  ],
+  "circuit": {
+    "nodes": [
+      "IN",
+      "N1",
+      "N2",
+      "OUT",
+      "GND",
+      "VCC"
+    ],
+    "parts": [
+      {
+        "role": "R1",
+        "type": "resistor",
+        "at": [
+          120,
+          100
+        ],
+        "orient": 0
+      },
+      {
+        "role": "R2",
+        "type": "resistor",
+        "at": [
+          260,
+          100
+        ],
+        "orient": 0
+      },
+      {
+        "role": "C1",
+        "type": "capacitor",
+        "at": [
+          190,
+          200
+        ],
+        "orient": 270
+      },
+      {
+        "role": "C2",
+        "type": "capacitor",
+        "at": [
+          350,
+          200
+        ],
+        "orient": 270
+      },
+      {
+        "role": "U",
+        "type": "opamp",
+        "at": [
+          460,
+          140
+        ],
+        "orient": 0
+      }
+    ],
+    "wires": [
+      [
+        "IN",
+        "R1.a"
+      ],
+      [
+        "R1.b",
+        "N1"
+      ],
+      [
+        "N1",
+        "R2.a"
+      ],
+      [
+        "N1",
+        "C1.a"
+      ],
+      [
+        "R2.b",
+        "N2"
+      ],
+      [
+        "N2",
+        "C2.a"
+      ],
+      [
+        "N2",
+        "U.in_plus"
+      ],
+      [
+        "C1.b",
+        "OUT"
+      ],
+      [
+        "OUT",
+        "U.out"
+      ],
+      [
+        "OUT",
+        "U.in_minus"
+      ],
+      [
+        "C2.b",
+        "GND"
+      ],
+      [
+        "U.gnd",
+        "GND"
+      ],
+      [
+        "U.vcc",
+        "VCC"
+      ]
+    ],
+    "note": "N2（R2/C2/同相输入）与 OUT 是两个网络：单位增益由运放闭环强制，不是短接——与 design.py 的 6 条网络一致；VCC 只落图，理想 VCVS 没有电源脚"
   },
   "validity": {
     "f_max_hz": 100000,

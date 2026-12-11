@@ -1,4 +1,5 @@
 {
+  "schema": "trace.topology/1",
   "id": "topo.ldo_stability",
   "kind": "topology",
   "title": "LDO 稳定性（压差 / 结温 / ESR 窗口）",
@@ -49,6 +50,138 @@
       "Cout": "Cout_eff >= Cout_effective_min",
       "ESR": "ESR_min <= ESR@f <= ESR_max"
     }
+  },
+  "capabilities": {
+    "solve": true,
+    "stress": false,
+    "simulate": false,
+    "xcheck": false,
+    "deck": false,
+    "canvas_deck": false,
+    "design": true,
+    "layout": true,
+    "suggest": false
+  },
+  "inputs": [
+    {
+      "name": "part",
+      "label": "LDO",
+      "type": "chip",
+      "table": "ldos",
+      "roles": ["U"],
+      "required": true,
+      "note": "压差/热阻/ESR 窗口都来自芯片库，不能猜（ADR-030）"
+    },
+    {
+      "name": "vin",
+      "label": "输入电压",
+      "unit": "V",
+      "type": "float",
+      "required": true,
+      "range": [0, 60],
+      "note": "必须落在器件推荐范围内，否则按越界报错"
+    },
+    {
+      "name": "iout",
+      "label": "负载电流",
+      "unit": "A",
+      "type": "float",
+      "required": true,
+      "range": [0, 10]
+    },
+    {
+      "name": "ta",
+      "label": "环境温度",
+      "unit": "℃",
+      "type": "float",
+      "required": true,
+      "range": [-40, 150],
+      "note": "结温由 Pd·θJA 算出，不是 --temp（那是 rc_lpf 的电阻温漂）"
+    },
+    {
+      "name": "cout_part",
+      "label": "输出电容",
+      "type": "part",
+      "roles": ["COUT"],
+      "required": false,
+      "group": "binding",
+      "note": "不绑定则有效容值与 ESR 窗口判不了（标不可评估，不当作 0）"
+    },
+    {
+      "name": "cin_part",
+      "label": "输入滤波电容",
+      "type": "part",
+      "roles": ["CIN"],
+      "required": false,
+      "group": "binding",
+      "note": "落图必填（10 §4 的失败模式）；容值不进稳定性判据，只判耐压降额"
+    },
+    {
+      "name": "cbyp_part",
+      "label": "旁路电容",
+      "type": "part",
+      "roles": ["CBYP"],
+      "required": false,
+      "group": "binding",
+      "note": "可选；只落图，不进模型"
+    },
+    {
+      "name": "esr_freq",
+      "label": "ESR 判定频点",
+      "unit": "Hz",
+      "type": "float",
+      "required": false,
+      "default": 100000,
+      "range": [1, 10000000000],
+      "group": "binding",
+      "note": "工程假设：手册通常不给 ESR 测试频率（ADR-030）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "esr",
+      "label": "ESR(f) 与手册窗口",
+      "source": "esr_curve",
+      "unit": "Ω",
+      "visual": {"kind": "bands", "x": "f_hz", "series": ["esr_ohm"],
+                 "note": "窗口带来自芯片库手册值（TLV767 为 2–500mΩ），不是曲线数据"}
+    },
+    {
+      "name": "workpoint",
+      "label": "工作点",
+      "source": "result",
+      "visual": {"kind": "table",
+                 "columns": ["headroom_v", "pd_w", "tj_c", "cout_eff_uf"]}
+    },
+    {
+      "name": "stability",
+      "label": "稳定性判定",
+      "source": "result",
+      "visual": {"kind": "table",
+                 "columns": ["esr_ohm", "esr_window_ohm", "stability"]}
+    }
+  ],
+  "parts": [
+    {"role": "U", "kinds": ["ldo"], "label": "LDO 芯片", "required": true},
+    {"role": "CIN", "kinds": ["capacitor"], "label": "输入滤波电容", "required": true},
+    {"role": "COUT", "kinds": ["capacitor"], "label": "输出电容", "required": true},
+    {"role": "CBYP", "kinds": ["capacitor"], "label": "100nF 旁路", "required": false}
+  ],
+  "circuit": {
+    "nodes": ["VIN", "VOUT", "GND"],
+    "parts": [
+      {"role": "U", "type": "ldo", "at": [300, 130], "orient": 0},
+      {"role": "CIN", "type": "capacitor", "at": [150, 200], "orient": 270},
+      {"role": "COUT", "type": "capacitor", "at": [420, 200], "orient": 270},
+      {"role": "CBYP", "type": "capacitor", "at": [500, 200], "orient": 270}
+    ],
+    "wires": [
+      ["VIN", "U.vin"], ["U.vout", "VOUT"], ["U.gnd", "GND"],
+      ["VIN", "CIN.a"], ["CIN.b", "GND"],
+      ["VOUT", "COUT.a"], ["COUT.b", "GND"],
+      ["VOUT", "CBYP.a"], ["CBYP.b", "GND"]
+    ],
+    "note": "类示意图只画三条电源轨与三颗电容；EN/SNS/EP 由芯片库 pins + straps 决定（TLV767：SNS→VOUT、EP→GND、EN→VIN），换芯片不改这张图"
   },
   "validity": {
     "rules": [

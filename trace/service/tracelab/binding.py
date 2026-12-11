@@ -24,13 +24,25 @@ REF_PREFIX = {"R": "R", "C": "C", "R1": "R", "R2": "R", "C1": "C", "C2": "C",
               "CIN": "C", "COUT": "C", "CBYP": "C", "U": "U"}
 
 
+#: 报告/面板引用的"文档视图"字段。批 A 第 3 步给声明加了机器接口
+#: （inputs / outputs / parts / circuit / capabilities），它们**不进报告**：
+#: 报告不是声明转储，而且批 A 的验收是"已有命令的输出逐字不变"。
+DOC_META_KEYS = ("id", "kind", "title", "ports", "variables", "spec", "models",
+                 "requirements", "validity", "tradeoffs", "known_issues",
+                 "maturity", "maturity_note")
+
+
 def topology_meta(topo: str) -> dict:
-    """读声明原文（报告/面板要的是"文档现在怎么写的"）。"""
+    """读声明的**文档视图**（说明性字段），报告/面板用它做溯源。
+
+    用允许列表而不是整份 JSON：声明新增接口节时，报告不会跟着变。
+    """
     import json
     path = DATA_ROOT / "topologies" / f"{topo}.json"
     if not path.exists():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return {key: raw[key] for key in DOC_META_KEYS if key in raw}
 
 
 def tol(text: str) -> float:

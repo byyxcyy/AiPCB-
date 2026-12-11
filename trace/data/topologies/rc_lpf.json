@@ -1,4 +1,5 @@
 {
+  "schema": "trace.topology/1",
   "id": "topo.rc_lpf_1st",
   "kind": "topology",
   "title": "一阶 RC 低通",
@@ -59,6 +60,251 @@
     }
   ],
   "requirements": {},
+  "capabilities": {
+    "solve": true,
+    "stress": false,
+    "simulate": true,
+    "xcheck": true,
+    "deck": true,
+    "canvas_deck": true,
+    "design": true,
+    "layout": true,
+    "suggest": false
+  },
+  "inputs": [
+    {
+      "name": "fc",
+      "label": "目标截止频率",
+      "unit": "Hz",
+      "type": "float",
+      "required": true,
+      "range": [
+        0.01,
+        1000000
+      ],
+      "note": "CLI 接受 SI 后缀（1k / 1.45k）"
+    },
+    {
+      "name": "rs",
+      "label": "源阻抗",
+      "unit": "Ω",
+      "type": "float",
+      "required": false,
+      "default": 0,
+      "range": [
+        0,
+        1000000
+      ],
+      "note": "板外边界：进 deck 不落图（ADR-013）"
+    },
+    {
+      "name": "rl",
+      "label": "负载阻抗",
+      "unit": "Ω",
+      "type": "float",
+      "required": false,
+      "default": "inf",
+      "note": "inf = 开路（无负载）；板外边界，进 deck 不落图"
+    },
+    {
+      "name": "r_part",
+      "label": "电阻料号",
+      "type": "part",
+      "roles": [
+        "R"
+      ],
+      "required": false,
+      "group": "binding",
+      "note": "绑定后值原样使用（ADR-010）；不绑则按 E96 反解"
+    },
+    {
+      "name": "c_part",
+      "label": "电容料号",
+      "type": "part",
+      "roles": [
+        "C"
+      ],
+      "required": false,
+      "group": "binding",
+      "note": "不绑则按 E12 反解"
+    },
+    {
+      "name": "bias_v",
+      "label": "偏压工作点",
+      "unit": "V",
+      "type": "float",
+      "required": false,
+      "range": [
+        0,
+        100
+      ],
+      "group": "binding",
+      "note": "必须同时给 c_part；缺曲线/超范围/温度不符即报错（ADR-017）"
+    },
+    {
+      "name": "temp",
+      "label": "环境温度",
+      "unit": "℃",
+      "type": "float",
+      "required": false,
+      "range": [
+        -55,
+        150
+      ],
+      "group": "binding",
+      "note": "只把电阻温漂作为额外不确定度；电容 TCC 未建模"
+    },
+    {
+      "name": "mc",
+      "label": "Monte Carlo 次数",
+      "type": "int",
+      "required": false,
+      "default": 200,
+      "range": [
+        0,
+        100000
+      ],
+      "group": "simulate",
+      "note": "0 = 跳过 MC"
+    },
+    {
+      "name": "dist",
+      "label": "容差分布",
+      "type": "enum",
+      "choices": [
+        "auto",
+        "uniform",
+        "normal"
+      ],
+      "required": false,
+      "default": "auto",
+      "group": "simulate",
+      "note": "auto = 用参数表声明；缺声明退回均匀并标注（ADR-018）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "sweep",
+      "label": "幅频 / 相频",
+      "source": "sweep",
+      "unit": "dB, °",
+      "visual": {
+        "kind": "xy",
+        "x": "f_hz",
+        "series": [
+          "mag_db",
+          "phase_deg"
+        ]
+      }
+    },
+    {
+      "name": "envelope",
+      "label": "四角容差包络",
+      "source": "sweep",
+      "unit": "dB",
+      "visual": {
+        "kind": "bands",
+        "x": "f_hz",
+        "series": [
+          "band_min_db",
+          "band_max_db"
+        ]
+      }
+    },
+    {
+      "name": "summary",
+      "label": "元件值与指标",
+      "source": "result",
+      "visual": {
+        "kind": "table",
+        "columns": [
+          "R_human",
+          "C_human",
+          "fc_actual_hz",
+          "fc_error_pct",
+          "dc_gain"
+        ]
+      }
+    },
+    {
+      "name": "mc",
+      "label": "Monte Carlo 离散度",
+      "source": "mc",
+      "visual": {
+        "kind": "table",
+        "columns": [
+          "fc_p05_hz",
+          "fc_p50_hz",
+          "fc_p95_hz",
+          "spread_pct"
+        ]
+      }
+    }
+  ],
+  "parts": [
+    {
+      "role": "R",
+      "kinds": [
+        "resistor"
+      ],
+      "label": "定时电阻",
+      "required": true
+    },
+    {
+      "role": "C",
+      "kinds": [
+        "capacitor"
+      ],
+      "label": "滤波电容",
+      "required": true
+    }
+  ],
+  "circuit": {
+    "nodes": [
+      "IN",
+      "OUT",
+      "GND"
+    ],
+    "parts": [
+      {
+        "role": "R",
+        "type": "resistor",
+        "at": [
+          160,
+          100
+        ],
+        "orient": 0
+      },
+      {
+        "role": "C",
+        "type": "capacitor",
+        "at": [
+          320,
+          180
+        ],
+        "orient": 270
+      }
+    ],
+    "wires": [
+      [
+        "IN",
+        "R.a"
+      ],
+      [
+        "R.b",
+        "OUT"
+      ],
+      [
+        "OUT",
+        "C.a"
+      ],
+      [
+        "C.b",
+        "GND"
+      ]
+    ],
+    "note": "板外 Rs / Rl / Vin 不在示意图上：它们是测量条件，不是器件（ADR-013）"
+  },
   "validity": {
     "f_max_hz": 100000,
     "rules": [

@@ -39,7 +39,11 @@ from tracelab.topologies import REGISTRY
 
 
 def _decl(**overrides) -> dict:
-    """一份最小合法声明（负例在 overrides 里破坏它）。"""
+    """一份最小合法声明（负例在 overrides 里破坏它）。
+
+    batch A 第 3 步起注册表要求接口五节完整（``require_interface``），
+    所以夹具也写全——但只写最小内容，测的仍是漂移检测而不是声明内容。
+    """
     data = {
         "schema": TOPOLOGY_SCHEMA,
         "kind": "topology",
@@ -51,6 +55,21 @@ def _decl(**overrides) -> dict:
         "validity": {"rules": ["R > 0"], "assumptions": ["集总参数"]},
         "requirements": {},
         "known_issues": ["仅用于测试"],
+        "capabilities": {name: name == "solve" for name in CAPABILITIES},
+        "inputs": [
+            {"name": "fc", "label": "截止频率", "type": "float", "required": True},
+            {"name": "r_part", "label": "电阻料号", "type": "part",
+             "roles": ["R"], "required": False, "group": "binding"},
+        ],
+        "outputs": [{"name": "summary", "label": "结果", "source": "result",
+                     "visual": {"kind": "table", "columns": ["fc_actual_hz"]}}],
+        "parts": [{"role": "R", "kinds": ["resistor"], "label": "电阻",
+                   "required": True}],
+        "circuit": {
+            "nodes": ["IN", "OUT", "GND"],
+            "parts": [{"role": "R", "type": "resistor", "at": [10, 10]}],
+            "wires": [["IN", "R.a"], ["R.b", "OUT"], ["OUT", "GND"]],
+        },
     }
     data.update(overrides)
     return data
@@ -99,7 +118,10 @@ class SpecLoadTest(unittest.TestCase):
                          payload)
 
     def test_undeclared_capability_is_unknown_not_false(self):
-        spec = parse_spec("x", _decl())
+        """解析层仍是三态：注册表要求写全，但 parse_spec 不把"没写"读成 False。"""
+        data = _decl()
+        data.pop("capabilities")
+        spec = parse_spec("x", data)
         self.assertIsNone(spec.capabilities)
         self.assertIsNone(spec.supports("simulate"))
 
@@ -342,10 +364,16 @@ class RegistryTest(unittest.TestCase):
         self.assertIsInstance(first, Registry)
         self.assertEqual(len(first), len(REGISTRY))
 
-    def test_registry_supports_returns_unknown_until_declared(self):
+    def test_registry_declares_every_capability_for_real_topologies(self):
+        """批 A 第 3 步起：四类的 capabilities 全部写全（不再有 unknown 过渡态）。"""
         registry = load_registry()
-        self.assertIsNone(registry.supports("rc_lpf", "simulate"))
-        self.assertIsNone(registry.supports("ldo_stability", "deck"))
+        for key in registry.keys():
+            for name in CAPABILITIES:
+                with self.subTest(key=key, capability=name):
+                    self.assertIsInstance(registry.supports(key, name), bool)
+        self.assertTrue(registry.supports("rc_lpf", "simulate"))
+        self.assertFalse(registry.supports("ldo_stability", "deck"))
+        self.assertFalse(registry.supports("divider", "simulate"))
 
     def test_custom_modules_can_be_injected(self):
         with tempfile.TemporaryDirectory() as td:

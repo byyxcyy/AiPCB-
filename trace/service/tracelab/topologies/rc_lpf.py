@@ -241,6 +241,8 @@ class Topology(TopologyBase):
     can_simulate = True
     can_deck = True
     can_canvas_deck = True
+    can_design = True
+    can_layout = True
 
     # ---- 求解 ----
     def solve(self, req):

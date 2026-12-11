@@ -157,6 +157,8 @@ class Topology(TopologyBase):
     roles = ("R1", "R2")
     can_deck = True
     can_canvas_deck = True
+    can_design = True
+    can_layout = True
 
     def solve(self, req):
         reject_foreign(req)

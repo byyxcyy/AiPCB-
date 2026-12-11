@@ -6,6 +6,8 @@ v0.17 批 A 的边界：
   ``driver``（模块里的 ``TOPOLOGY`` 适配器），不再写 ``if topo …``（按拓扑名分支）；
 - **双向校验**：有模块没声明、有声明没模块，都算漂移，加载即失败——
   这正是方案 §1 说的"JSON 是说明、代码才是事实"的病根；
+- **A3 起再加两道**：声明必须写全接口五节（``require_interface``），且
+  ``capabilities`` 要与适配器的 ``can_*`` 属性逐项一致（``_validate_capabilities``）；
 - 顺序固定（按 key 排序），结果可复现；没有缓存层，4 份小 JSON 直接读。
 
 模块只需要有一个可调用的 ``solve``（物理求解）；统一入口是 ``TOPOLOGY.solve(Request)``。
@@ -22,13 +24,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from .spec import SpecError, TopologySpec, load_spec
+from .spec import CAPABILITIES, SpecError, TopologySpec, load_spec, require_interface
 
 #: ``service/tracelab/kernel/registry.py`` → ``trace/data/topologies``
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "topologies"
 
 #: 模块里统一适配器的属性名（``TOPOLOGY.solve(Request) -> Outcome``）
 DRIVER_ATTRIBUTE = "TOPOLOGY"
+
+#: capability → 适配器上的布尔属性（批 A 第 3 步）。
+#: 声明说"能做"而适配器没有这个方法，或反过来，都是漂移——加载即失败。
+CAPABILITY_FLAGS = {
+    "simulate": "can_simulate",
+    "xcheck": "can_xcheck",
+    "deck": "can_deck",
+    "canvas_deck": "can_canvas_deck",
+    "design": "can_design",
+    "layout": "can_layout",
+    "stress": "can_stress",
+    "suggest": "can_suggest",
+}
 
 
 @dataclass(frozen=True)
@@ -136,12 +151,37 @@ def _validate_driver(key: str, module: Any) -> Any:
     return driver
 
 
+def _validate_capabilities(key: str, spec: TopologySpec, driver: Any) -> None:
+    """声明里的能力必须与适配器一致（双向）。
+
+    只在有适配器时做：旧式模块（``driver is None``）保持可加载，
+    没有适配器就无从核对，不能猜。
+    """
+    if driver is None:
+        return
+    declared = spec.capabilities or {}
+    for name in CAPABILITIES:
+        if name not in declared:
+            raise SpecError(key, f"capabilities.{name} 未声明：批 A 第 3 步起要写全"
+                                 f" {list(CAPABILITIES)}（缺项 ≠ 不支持）")
+        if name == "solve":
+            continue
+        flag = CAPABILITY_FLAGS[name]
+        actual = bool(getattr(driver, flag, False))
+        if declared[name] != actual:
+            raise SpecError(
+                key, f"capabilities.{name}={declared[name]} 与适配器 "
+                     f"{DRIVER_ATTRIBUTE}.{flag}={actual} 不一致："
+                     "声明与代码漂移（改一边就得改另一边）")
+
+
 def load_registry(data_dir: Path | str | None = None, modules: Any = None) -> Registry:
     """加载并校验全部拓扑。
 
     :param data_dir: 声明目录，默认 ``data/topologies``
     :param modules: 模块注册表；默认 ``tracelab.topologies.REGISTRY``
-    :raises SpecError: 声明缺失/非法、模块缺失 ``solve``、声明与模块不对应
+    :raises SpecError: 声明缺失/非法、接口不完整、能力与适配器不一致、
+        模块缺失 ``solve``、声明与模块不对应
     """
     directory = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
     if not directory.is_dir():
@@ -166,8 +206,11 @@ def load_registry(data_dir: Path | str | None = None, modules: Any = None) -> Re
         if not callable(solve):
             raise SpecError(key, "模块没有可调用的 solve()")
         spec = load_spec(key, directory)
+        require_interface(spec)
+        driver = _validate_driver(key, module)
+        _validate_capabilities(key, spec, driver)
         entries[key] = LoadedTopology(key=key, spec=spec, module=module,
-                                      driver=_validate_driver(key, module))
+                                      driver=driver)
 
     return Registry(entries, directory)
 

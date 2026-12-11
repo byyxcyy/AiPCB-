@@ -425,6 +425,10 @@ class Topology(TopologyBase):
     """LDO 稳定性：工作点判定（压差/结温/ESR 窗口），没有 AC 网表。"""
 
     key = "ldo_stability"
+    #: 能落图（4 器件 / 3 网络 / 13 引脚，v0.15），但没有 AC 网表：
+    #: simulate / xcheck / deck 一律 false——声明与这些标志逐项核对（A3）。
+    can_design = True
+    can_layout = True
 
     def solve(self, req):
         reject_foreign(req)
